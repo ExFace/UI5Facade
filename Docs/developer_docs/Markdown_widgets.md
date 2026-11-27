@@ -38,6 +38,10 @@ Inline code and code blocks use a subtle theme-aware background distinct from
 the document surface in light and dark themes.
 Read-only viewers use the same text size, line height, link colours and code
 styling, with native UI5 text colours and a transparent, unpadded document surface.
+AIChat uses the same theme typography for Markdown messages. Agent replies also
+use the UI5 text and link colours, without changing the layout or the distinct
+colours of outgoing bubbles and error panels. Code blocks keep Markian's
+background paired with its syntax highlighting palette for readability.
 The editor and popup text fields also use UI5's native field underline styling,
 including its theme-defined colour rather than a hard-coded black line.
 Toolbar button/dropdown hover states match native transparent UI5 buttons:

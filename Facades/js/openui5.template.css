@@ -132,11 +132,24 @@ html[class*="sapUiTheme-sap_fiori_3"] .markian.exf-ui5-markian.sapUiSizeCompact 
 }
 :is(.exf-ui5-markian, .exf-ui5-markdown) .markian-document {
     padding: var(--exf-markian-text-padding);
+    color: var(--markian-text);
+    background: var(--markian-surface);
+}
+:is(.exf-ui5-markian, .exf-ui5-markdown) .markian-document,
+deep-chat.exf-aichat::part(markdown-body) {
     font-family: var(--markian-font);
     font-size: var(--sapFontSize);
     line-height: var(--sapContent_LineHeight);
-    color: var(--markian-text);
-    background: var(--markian-surface);
+}
+deep-chat.exf-aichat::part(markdown-body) {
+    --markian-font: var(--sapFontFamily);
+    --markian-mono: var(--sapContent_MonospaceFontFamily);
+}
+deep-chat.exf-aichat::part(markdown-reply) {
+    --markian-muted: var(--sapContent_LabelColor);
+    --markian-line: var(--sapGroup_ContentBorderColor);
+    --markian-accent: var(--sapLinkColor);
+    color: var(--sapTextColor);
 }
 :is(.exf-ui5-markian, .exf-ui5-markdown) .markian-document a {color: var(--sapLinkColor);}
 :is(.exf-ui5-markian, .exf-ui5-markdown) .markian-document pre,
