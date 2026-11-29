@@ -753,6 +753,11 @@ html.sap-phone .sapMWizard .sapMWizardNextButtonVisible {position: relative !imp
 @keyframes blinker { 50% { opacity: 0; } }
 
 /* Slick carousel: ImageGallery */
+.slick-carousel {
+    --exf-gallery-focus-outline: var(--sapContent_FocusWidth, 2px) var(--sapContent_FocusStyle, solid) var(--sapContent_FocusColor, currentColor);
+    --exf-gallery-focus-offset: calc(-1 * var(--sapContent_FocusWidth, 2px));
+    --exf-gallery-selection-color: var(--sapList_SelectionBorderColor, Highlight);
+}
 .slick-carousel.horizontal .slick-list {padding: 10px; box-sizing: border-box;}
 .slick-carousel.horizontal .slick-list,
 .slick-carousel.horizontal .slick-track,
@@ -763,7 +768,6 @@ html.sap-phone .sapMWizard .sapMWizardNextButtonVisible {position: relative !imp
 .slick-carousel.horizontal .slick-next.slick-arrow {right: 5px; z-index: 1;}
 .slick-carousel.horizontal .slick-arrow:before {color: #404040}
 .slick-carousel .slick-slide {overflow: hidden;}
-.slick-carousel .slick-slide.selected {border: 5px solid #9cc8f7}
 .slick-lightbox .slick-prev.slick-arrow {z-index: 1}
 .imagecarousel-file {height: 100%; width: 180px; position: relative; background-color: #f5f5f5; cursor: pointer;}
 .imagecarousel-file > i {position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 200%}

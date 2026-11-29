@@ -33,9 +33,13 @@ class OfflineServerAdapter implements UI5ServerAdapterInterface
         return $this->fallbackAdapter;
     }
     
-    public function buildJsServerRequest(ActionInterface $action, string $oModelJs, string $oParamsJs, string $onModelLoadedJs, string $onErrorJs = '', string $onOfflineJs = '') : string
+    /**
+     * {@inheritDoc}
+     * @see UI5ServerAdapterInterface::buildJsServerRequest()
+     */
+    public function buildJsServerRequest(ActionInterface $action, string $oModelJs, string $oParamsJs, string $onModelLoadedJs, string $onErrorJs = '', string $onOfflineJs = '', string $fnUploadProgressJs = '') : string
     {
-        $fallBackRequest = $this->getFallbackAdapter()->buildJsServerRequest($action, $oModelJs, $oParamsJs, $onModelLoadedJs, $onErrorJs, $onOfflineJs);
+        $fallBackRequest = $this->getFallbackAdapter()->buildJsServerRequest($action, $oModelJs, $oParamsJs, $onModelLoadedJs, $onErrorJs, $onOfflineJs, $fnUploadProgressJs);
         switch (true) {
             case $action instanceof ReadPrefill:
                 return $this->buildJsPrefillLoader($oModelJs, $oParamsJs, $onModelLoadedJs, $onOfflineJs, $fallBackRequest);

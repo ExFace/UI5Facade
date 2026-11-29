@@ -33,6 +33,19 @@ class UI5ImageGallery extends UI5AbstractElement
     }
     
     use JsUploaderTrait;
+
+    /**
+     * {@inheritDoc}
+     * @see SlickGalleryTrait::buildJsGetRemoveButtonPress()
+     */
+    protected function buildJsGetRemoveButtonPress(string $buttonId) : string
+    {
+        $idJs = $this->escapeString($buttonId, true, false);
+        return <<<JS
+            const oButton = sap.ui.getCore().byId({$idJs});
+            return oButton?.getVisible() && oButton.getEnabled() ? () => oButton.firePress() : null;
+JS;
+    }
     
     /**
      * 
@@ -66,6 +79,7 @@ class UI5ImageGallery extends UI5AbstractElement
 
 
                         {$this->buildJsSlickInit()}
+                        {$this->buildJsGalleryDoubleClickActions($oControllerJs)}
                         setTimeout(function() {
                             {$this->buildJsSlickSlidesFromData('jqSlick', 'oModel.getData()')}
                         }, 0);
@@ -79,6 +93,34 @@ class UI5ImageGallery extends UI5AbstractElement
 JS;
                         
         return $this->buildJsPanelWrapper($chart, $oControllerJs);
+    }
+
+    /**
+     * Runs configured double-click buttons in priority order for the clicked slide.
+     */
+    protected function buildJsGalleryDoubleClickActions(string $oControllerJs) : string
+    {
+        $actionsJs = '';
+        foreach ($this->getWidget()->getButtonsBoundToMouseAction(EXF_MOUSE_ACTION_DOUBLE_CLICK) as $button) {
+            $pressJs = $this->getFacade()->getElement($button)->buildJsClickEventHandlerCall($oControllerJs);
+            $actionsJs .= "if ({$pressJs} !== false) { return; }\n";
+        }
+        if ($actionsJs === '') {
+            return '';
+        }
+
+        return <<<JS
+            jqSlick.on('dblclick.exfGalleryAction', '.slick-slide.imagecarousel-item', function(oEvent) {
+                if ($(oEvent.target).closest('button').length) {
+                    return;
+                }
+                const jqSlide = $(this);
+                if (!jqSlide.hasClass('selected')) {
+                    jqSlide.trigger('click');
+                }
+                {$actionsJs}
+            });
+JS;
     }
     
     /**
@@ -125,7 +167,7 @@ JS;
      * @param string $onUploadCompleteJs
      * @return string
      */
-    protected function buildJsUploadSend(string $oParamsJs, string $onUploadCompleteJs) : string
+    protected function buildJsUploadSend(string $oParamsJs, string $onUploadCompleteJs, string $onUploadErrorJs, string $fnUploadProgressJs) : string
     {
         $uploader = $this->getUploader();
         $uploadAction = $uploader->getInstantUploadAction();
@@ -143,7 +185,8 @@ JS;
                 var oUploadModel = new sap.ui.model.json.JSONModel();
                 oUploadModel.setData($oParamsJs.data);
                 {$this->buildJsDataLoaderOnLoadedHandleWidgetLinks('oUploadModel')}
-                {$this->getServerAdapter()->buildJsServerRequest($uploadAction, 'oUploadModel', 'oParams', $onUploadCompleteJs, $onUploadCompleteJs)}
+                $oParamsJs.data = oUploadModel.getData();
+                {$this->getServerAdapter()->buildJsServerRequest($uploadAction, 'oUploadModel', $oParamsJs, $onUploadCompleteJs, $onUploadErrorJs, $onUploadErrorJs, $fnUploadProgressJs)}
 
 JS;
     }
@@ -388,7 +431,7 @@ JS
         return <<<JS
 
     (function(oController){
-        var sButtonsSelector = '#{$this->getId()} .imagecarousel-pending button';
+        var sButtonsSelector = '#{$this->getId()} .imagecarousel-pending .exf-gallery-edit';
         $(document).off('click', sButtonsSelector);
         $(document).on('click', sButtonsSelector, function(oEvent){
             var jqCarousel = $('#{$this->getIdOfSlick()}');
@@ -410,7 +453,7 @@ JS
             var oRow = jqCarousel.data('_exfData').rows[iClickedSlideIdx];
             jqCarousel.data('_exfUploadIdx', iClickedSlideIdx);
             {$popoverEl->buildJsDataSetter("{rows: [oRow]}")}
-            oPopover.openBy(oEvent.target);
+            oPopover.openBy(oEvent.currentTarget);
         });
     })($oControllerJs)
 JS;

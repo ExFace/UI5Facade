@@ -10,6 +10,7 @@
 4. [Controllers](Controllers.md)
 5. [Translations](translations.md)
 6. [Modifications made to UI5](UI5_modifications.md) - things, that could not be handled "outside" and needed a hack.
+7. [Slick Gallery in UI5](SlickGallery.md)
 
 ## Live widget-link values
 
