@@ -1326,7 +1326,12 @@ JS;
         return $this;
     }
     
-    protected function hasTabColumns() : bool
+    /**
+     * Returns whether column personalization is enabled for the data widget.
+     *
+     * @return bool
+     */
+    public function hasTabColumns() : bool
     {
         return $this->include_columns_tab;
     }

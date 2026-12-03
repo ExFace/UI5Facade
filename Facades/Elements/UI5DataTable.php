@@ -80,8 +80,12 @@ class UI5DataTable extends UI5AbstractElement implements UI5DataElementInterface
         if ($widget->getConfiguratorWidget()->hasOptionalColumns()) {
             $colsOptional = $widget->getConfiguratorWidget()->getOptionalColumns();
             $colsOptionalInitJs = '';
+            $hasInitiallyVisibleOptionalColumns = false;
             if (! empty($colsOptional)) {
                 foreach ($colsOptional as $col) {
+                    if (! $col->isHidden() && $col->getVisibility() !== EXF_WIDGET_VISIBILITY_OPTIONAL) {
+                        $hasInitiallyVisibleOptionalColumns = true;
+                    }
                     $colEl = $this->getFacade()->getElement($col);
                     $colsOptionalInitJs .= <<<JS
                 
@@ -104,6 +108,10 @@ JS;
                     }
                 }
             }
+            $initialPersonalizationJs = '';
+            if ($hasInitiallyVisibleOptionalColumns && $this->hasConfigurator() && $this->getConfiguratorElement()->hasTabColumns()) {
+                $initialPersonalizationJs = $this->buildJsRefreshPersonalization();
+            }
             $controller->addOnInitScript(<<<JS
             
                 (function(){
@@ -112,6 +120,9 @@ JS;
                     {$colsOptionalInitJs}
                     {$controller->buildJsDependentObjectGetter(self::CONTROLLER_VAR_OPTIONAL_COLS, $this, $oControllerJs)} = oColsOptional;
                     {$controller->buildJsDependentObjectGetter(self::CONTROLLER_VAR_OPTIONAL_CELLS, $this, $oControllerJs)} = oCellsOptional;
+                    (function(){
+                        {$initialPersonalizationJs}
+                    })();
                 })();
 JS
             );
@@ -2634,7 +2645,7 @@ JS;
                         var bOrderChanged = false;
                         var iConfOffset = 0;
                         var oDirtyColumn = aColumns.filter(oColumn => oColumn.getId() === "{$this->getDirtyFlagAlias()}")[0];
-                        var oUidCol = aColumns.filter(oColumn => oColumn.data('data_column_name') === {$this->escapeString($uidColName)})[0];
+                        var oUidCol = aColumns.filter(oColumn => oColumn.data('_exfDataColumnName') === {$this->escapeString($uidColName)})[0];
 
                         if (oDirtyColumn !== undefined) {
                             iConfOffset += 1;
@@ -2668,11 +2679,8 @@ JS;
                             }  
                         });
 
-                        // TODO what if the column was part of the table, but is not in the config?
-                        // e.g. the UID column, that is always added automatically. It seems to be
-                        // added at the end, so we handle it here. But that does not feel good!
-                        // UPDATE: Doesnt seem to work??
-                        if (oUidCol !== undefined) {
+                        // Keep a UID column added after the configurator model was created.
+                        if (oUidCol !== undefined && ! aColumnsNew.includes(oUidCol)) {
                             aColumnsNew.push(oUidCol); 
                         }
 
@@ -2707,16 +2715,15 @@ JS;
 
                         aColsConfig.forEach(function(oColConfig, iConfIdx) {
                             // table columns
-                            aColumns.forEach(function(oColumn, iColIdx) {
-                                if (oColumn.getId() === oColConfig.column_id) {
-                                    var bEff = fnEffVisible(oColConfig, oColumn);
-                                    if (oColumn.getVisible() !== bEff) {
-                                        oColumn.setVisible(bEff);
-                                    }
-                                    aColumnsNew.push(oColumn);                                    
-                                    return;
-                                }  
-                            });
+                            var oExistingColumn = aColumns.find(oColumn => oColumn.getId() === oColConfig.column_id);
+                            if (oExistingColumn) {
+                                var bEff = fnEffVisible(oColConfig, oExistingColumn);
+                                if (oExistingColumn.getVisible() !== bEff) {
+                                    oExistingColumn.setVisible(bEff);
+                                }
+                                aColumnsNew.push(oExistingColumn);
+                                return;
+                            }
                             // optional columns
                             if (oColConfig.visible === true && oColsOptional !== null) {
                                 var oColumn = oColsOptional[oColConfig.column_name];
@@ -2727,6 +2734,11 @@ JS;
                                 }   
                             }
                         });
+
+                        var oUidCol = aColumns.find(oColumn => oColumn.data('_exfDataColumnName') === {$this->escapeString($uidColName)});
+                        if (oUidCol && ! aColumnsNew.includes(oUidCol)) {
+                            aColumnsNew.push(oUidCol);
+                        }
 
                         // compare cols if re-order is needed
                         var aOldOrderIds = aColumns.filter(col => col.getVisible()).map(col => col.getId());
