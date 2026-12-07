@@ -61,6 +61,12 @@ class UI5DataTable extends UI5AbstractElement implements UI5DataElementInterface
      * @var string
      */
     const CONTROLLER_VAR_OPTIONAL_CELLS = 'optionalCells';
+
+    /**
+     * Tells if the resize hooks of the layout logic were already registered for this element.
+     * @var bool
+     */
+    private $layoutResizeHooksRegistered = false;
     
     protected function init()
     {
@@ -209,6 +215,30 @@ JS, false);
         return ! ($this->getWidget() instanceof DataTableResponsive);
     }
     
+    /**
+     * Shows the busy indicator and takes over a busy state started for layout updates.
+     *
+     * The layout logic may keep the table busy while rows are collapsed for column sizing and end
+     * that state automatically afterwards. If a new busy phase starts meanwhile (e.g. the next data
+     * request), the automatic end must not hide its indicator. The new phase therefore cancels the
+     * pending automatic end - see `exfTableLayout.cancelBusy()` in `Facades/js/exfTableLayout.js`.
+     *
+     * {@inheritDoc}
+     * @see \exface\UI5Facade\Facades\Elements\UI5AbstractElement::buildJsBusyIconShow()
+     */
+    public function buildJsBusyIconShow($global = false)
+    {
+        $showJs = parent::buildJsBusyIconShow($global);
+        if ($global || ! $this->isUiTable()) {
+            return $showJs;
+        }
+        return <<<JS
+
+            exfTableLayout.cancelBusy(sap.ui.getCore().byId("{$this->getId()}"));
+            {$showJs}
+JS;
+    }
+
      /**
      * 
      * {@inheritDoc}
@@ -884,6 +914,8 @@ JS;
         } else {
             $initDnDJs = '';
         }
+
+        $rowsUpdatedJs = $this->buildJsPropertyRowsUpdated();
         
         $js = <<<JS
             new sap.ui.table.Table("{$this->getId()}", {
@@ -900,6 +932,7 @@ JS;
         		sort: {$controller->buildJsMethodCallFromView('onLoadData', $this)},
                 rowSelectionChange: function (oEvent) { {$this->buildJsPropertySelectionChange('oEvent')} },
                 firstVisibleRowChanged: {$controller->buildJsEventHandler($this, self::EVENT_NAME_FIRST_VISIBLE_ROW_CHANGED, true)},
+                {$rowsUpdatedJs}
                 columnMove: function (oEvent) {
                     // store drag and drop column re-ordering in the model/p13n dialogue, so it can be saved in a setup
                     setTimeout(() => {
@@ -939,7 +972,7 @@ JS;
                 },
         		columnResize: function (oEvent) {
                     // skip if the table is currently auto-resizing
-                    if (this.data("_exfIsAutoResizing")) {
+                    if (exfTableLayout.isAutoResizing(this)) {
                         return;
                     }
 
@@ -2038,6 +2071,10 @@ JS;
             
             $uiTablePostprocessing .= <<<JS
 
+            // Count completed loads. The row-height correction combines this counter with
+            // the row count to detect new data even if the rows array was updated in place.
+            exfTableLayout.countDataLoad(oTable);
+
             oTable.getColumns().forEach(function(oColumn){
                 if (oColumn.getSorted() === true) {
                     var order = oColumn.getSortOrder()
@@ -2061,14 +2098,13 @@ JS;
             // Make sure, row grouping works
             $uiTablePostprocessing .= $this->buildJsUiTableInitRowGrouping('oTable', 'oModel');
             
-            // Optimize column width AFTER all columns are rendered
-            // TODO #ui5-update mode column width optimization to rowsUpdated event of sap.ui.table.Table (available since 1.86)
-            $uiTablePostprocessing .= <<<JS
-
-            setTimeout(function(){
-                {$this->getController()->buildJsMethodCallFromController(self::CONTROLLER_METHOD_RESIZE_COLUMNS, $this, 'oTable, ' . $oModelJs)}
-            }, 100);
-JS;
+            // Optimize column widths AFTER the new rows were rendered. The column optimizer is
+            // triggered by the rowsUpdated event, see Facades/js/exfTableLayout.js. Calling
+            // prepareColumnSizing() marks the request, restores the row sample for column sizing
+            // and arms a late fallback timer. Hidden tables retain the request until they are shown.
+            if ($this->hasAutoColumnWidth()) {
+                $uiTablePostprocessing .= "exfTableLayout.prepareColumnSizing(oTable, {$this->buildJsResizeColumnsCallback()});";
+            }
             
             // TODO #ui5-update move stylers to rowsUpdated event of sap.ui.table.Table (available since 1.86)
             if ($stylersJs = $this->buildJsColumnStylers()) {
@@ -2328,138 +2364,109 @@ JS;
     }
     
     /**
-     * Optimize column width. This is not easy with sap.ui.table.Table :(
-     * 
-     * 1. oTable.autoResizeColumn() sets the focus to the column, so it is scrolled into
-     * view. After a number of workaround attempts, a hack of UI5 solves the problem now. 
-     * See Docs/UI5_modifications.md for details.
-     * 2. The optimizer only works AFTER all column were populated, so we need a setTimeout().
-     * TODO would be better to have an event, but none seemed suitable... Perhaps rowsUpdated? #ui5-update
-     * 3. Since the optimizer works asynchronously, it will break if while it is running the
-     * underlying data changes. In an attempt to avoid this, we do not optimize empty data.
-     * 4. It seems, that the empty space on the right side of the table (if it is not occupied
-     * with columns completely) is a column too. Optimizing that column will stretch some of
-     * the others again as it does not have any data. So we check if each column has a DOM
-     * element (that special column does not) and only optimize it then.
-     * 4. The optimizer does not take the column header into account, so on narrow columns
-     * the header gets truncated. We need to double-check this after all columns are resized
-     * 5. Also need to make sure, the maximum width of the column is not exceeded
-     * 6. TODO might need to check for minimum width too!
-     * 
-     * @param string $oTableJs
-     * @param string $oModelJs
-     * @return string
+     * Optimizes column widths of a sap.ui.table.Table after data was loaded.
+     *
+     * Generates the body of the controller method `CONTROLLER_METHOD_RESIZE_COLUMNS`, which only
+     * calls `exfTableLayout.resizeColumns()` in `Facades/js/exfTableLayout.js`. That function
+     * contains the logic and its documentation: when the optimization runs (it waits for the
+     * `rowsUpdated` event, because UI5 measures rendered cells), how automatic widths, header
+     * captions, `width_min`/`width_max` and manually resized columns are handled and why an error
+     * must not leave the table in the "auto-resizing" state.
+     *
+     * Subclasses can wrap the result - `UI5Gantt` does so to wait until the columns are final.
+     * The body uses `return` statements, so it must be placed inside a function.
+     *
+     * @param string $oTableJs JavaScript expression resolving to the table control.
+     * @param string $oModelJs JavaScript expression resolving to the table model.
+     * @return string JavaScript method body, empty if `auto_column_width` is disabled.
      */
     protected function buildJsUiTableColumnResize(string $oTableJs, string $oModelJs) : string
     {
-        if (($this->getWidget() instanceof DataTable) && $this->getWidget()->getAutoColumnWidth() === false) {
+        if (! $this->hasAutoColumnWidth()) {
             return '';
         }
+        return "exfTableLayout.resizeColumns({$oTableJs}, {$oModelJs});";
+    }
+
+    /**
+     * Tells if the column widths of the table are optimized automatically after data was loaded.
+     *
+     * Widgets without the option `auto_column_width` (e.g. other data widgets rendered as a
+     * `sap.ui.table.Table`) always get the optimization. Only a `DataTable` with
+     * `auto_column_width: false` is excluded. The loader and the controller method `resizeColumns` use
+     * this method, so the decision is made in one place.
+     *
+     * @return bool
+     */
+    protected function hasAutoColumnWidth() : bool
+    {
+        $widget = $this->getWidget();
+        return ! ($widget instanceof DataTable) || $widget->getAutoColumnWidth() !== false;
+    }
+
+    /**
+     * Returns a JS function, that starts the column optimizer via the controller method.
+     *
+     * The function receives the table as argument. `exfTableLayout` calls it instead of the controller
+     * method directly, because the controller method can be extended by subclasses (see
+     * `buildJsUiTableColumnResize()`) and the logic in `exfTableLayout.js` must not know the controller.
+     *
+     * @return string
+     */
+    protected function buildJsResizeColumnsCallback() : string
+    {
+        $callJs = $this->getController()->buildJsMethodCallFromController(self::CONTROLLER_METHOD_RESIZE_COLUMNS, $this, 'oTable, oTable.getModel()');
+        return "function(oTable) { {$callJs}; }";
+    }
+
+    /**
+     * Generates the `rowsUpdated` property of the table constructor and registers the resize hooks of the layout logic.
+     *
+     * The layout logic (column widths, wrapping row heights, scrolling) lives in `Facades/js/exfTableLayout.js`.
+     * UI5 fires `rowsUpdated` once the cell contents are rendered, which is the only reliable moment to measure
+     * them. Both `sap.ui.table.Table` and `sap.ui.table.TreeTable` (see `UI5DataTree`) use this property.
+     *
+     * If the row height is adjusted (see `hasAdjustableRowHeight()`), the resize hooks of the container and
+     * DynamicPage header are registered too: a container resize can leave the complete row count unchanged, so
+     * UI5 does not necessarily fire `rowsUpdated`, but the empty area below the rows must still be updated.
+     *
+     * The resize hooks are registered only once per element, so the method can safely be called again.
+     *
+     * @return string JS property including a trailing comma
+     */
+    protected function buildJsPropertyRowsUpdated() : string
+    {
+        $adjustRowHeight = $this->hasAdjustableRowHeight();
+        if ($adjustRowHeight && $this->layoutResizeHooksRegistered === false) {
+            $this->layoutResizeHooksRegistered = true;
+            $this->addOnResizeScript("exfTableLayout.update(sap.ui.getCore().byId('{$this->getId()}'));");
+            $this->registerResizeListeners();
+        }
+
         return <<<JS
-
-                // do not optimize collapsed tables (width 0), as they would lead to very squished columns
-                // this might happen if we are in a (full-size) detail dialogue of a table, 
-                // and perform an action that causes the table to re-load while its not shown
-                let jqTable = oTable ? oTable.$() : null;
-                let bVisible = jqTable && jqTable.length > 0 && jqTable.innerWidth() > 0;
-                if (bVisible === false) {
-                    return;
-                }
-
-                $oTableJs.data("_exfIsAutoResizing", true);  // set auto resize flag
-
-                var bResized = false;
-                var oInitWidths = {};
-                
-                if (! $oModelJs.getData().rows || $oModelJs.getData().rows.length === 0) {
-                    return;
-                }
-                
-                $oTableJs.getColumns().reverse().forEach(function(oCol, i) {
-                    var oWidth = oCol.data('_exfWidth');
-                    if (! oWidth || $('#'+oCol.getId()).length === 0) {
-                        return;
-                    }
-                    oInitWidths[$oTableJs.indexOfColumn(oCol)] = $('#'+oCol.getId()).width();
-                    if (oCol.getVisible() === true && oWidth.auto === true) {
-                        // UI5-Upgrade: autoResizeColumn() was replaced by column.autoResize()
-                        // https://sdk.openui5.org/1.136.0/#api/sap.ui.table.Column%23methods/autoResize 
-                        bResized = true;
-                        oCol.autoResize();
-                    }
-                    if (oWidth.fixed) {
-                        oCol.setWidth(oWidth.fixed);
-                    }
-                });
-
-                if (bResized) {
-                    var fResize = function(oCol){
-                        var oWidth = oCol.data('_exfWidth');
-                        var jqCol = $('#'+oCol.getId());
-                        var jqLabel = jqCol.find('label');
-                        var iWidth = null;
-                        var iColIdx = $oTableJs.indexOfColumn(oCol);
-                        if (! oWidth) {
-                            return;
-                        }
-                        if (! oCol.getWidth() && oWidth.auto === true && oInitWidths[iColIdx] !== undefined) {
-                            oCol.setWidth(oInitWidths[iColIdx] + 'px');
-                        }
-                        if (oCol.getVisible() === true && oWidth.auto === true) {
-                            if (! jqLabel[0]) {
-                                return;
-                            }
-                            var sAbbrev = oCol.data('_exfAbbreviation');
-                            // We compare with 95% width to avoid browser truncation.
-                            var fLabelWidth = jqLabel.width()  * 0.95; 
-                            // If the caption overflows and isn't abbreviated, use the abbreviation instead.
-                            if (jqLabel[0].scrollWidth > fLabelWidth && oCol.getLabel().getText() !== sAbbrev) {
-                                oCol.getLabel()?.setText(sAbbrev);
-                                // Reiterate the resize function for this column, but with a delay to account for async results. 
-                                setTimeout(function () { fResize(oCol); }, 0);
-                                return;
-                            }
-                            if (jqLabel[0].scrollWidth > fLabelWidth) {
-                                oCol.setWidth((jqLabel[0].scrollWidth + (jqCol.outerWidth()-jqLabel.width()) + 1).toString() + 'px');
-                            }
-                            if (oWidth.min) {
-                                iWidth = $('<div style="width: ' + oWidth.min + '"></div>').width();
-                                if (jqCol.outerWidth() < iWidth) {
-                                    oCol.setWidth(oWidth.min);
-                                }
-                            }
-                            if (oWidth.max) {
-                                iWidth = $('<div style="width: ' + oWidth.max + '"></div>').width();
-                                if (jqCol.outerWidth() > iWidth) {
-                                    oCol.setWidth(oWidth.max);
-                                }
-                            }
-                        }
-                    };
-                    
-                    setTimeout(function(){
-                        $oTableJs.getColumns().forEach(function (oCol){
-                            fResize(oCol);
-                        });
-                    }, 0);
-                }
-                
-                // manually resized columns should always keep their width
-                // (only skipping them didnt work, so we set the saved value then return)
-                setTimeout(function(){
-                    $oTableJs.getColumns().forEach(function(oCol){
-                        if (oCol.data('_exfCustomColWidth')){
-                            oCol.setWidth(oCol.data('_exfCustomColWidth'));
-                            return;
-                        } 
+rowsUpdated: function(oEvent) {
+                    exfTableLayout.onRowsUpdated(oEvent.getSource(), {
+                        bAdjustRowHeight: {$this->escapeBool($adjustRowHeight)},
+                        bFixedRowHeightHint: {$this->escapeBool($this->hasFixedRowHeight())},
+                        fnResizeColumns: {$this->buildJsResizeColumnsCallback()}
                     });
-                }, 0);
-
-                setTimeout(function(){
-                    {$this->buildJsFixRowHeight($oTableJs)}
-                    $oTableJs.data("_exfIsAutoResizing", false);  // done auto resizing
-                }, 0);
+                },
 JS;
+    }
+
+    /**
+     * Tells if the layout logic may change the row height of this table to fit wrapping cells.
+     *
+     * Tables in general let `exfTableLayout` adjust the common row height of `sap.ui.table.Table` to the highest
+     * rendered cell and fit the visible row count to the container. Subclasses return FALSE if the rows must keep
+     * the height UI5 gives them - e.g. `UI5Gantt`, where the rows of the table must stay aligned with the rows
+     * of the Gantt chart next to it. Column widths are optimized in any case.
+     *
+     * @return bool
+     */
+    protected function hasAdjustableRowHeight() : bool
+    {
+        return true;
     }
     
     /**
@@ -3152,66 +3159,31 @@ JS;*/
         return $resetTableJs . $this->buildJsDataResetterViaTrait();
     }
     
-    protected function buildJsFixRowHeight(string $oTableJs) : string
-    {
-        if ($this->hasFixedRowHeight() === true) {
-            return '';
-        }
-        
-        return <<<JS
-
-                    var jqTable = $('#{$this->getId()}');
-                    var iRowCntOrig = jqTable.data('_exfMinRows');
-                    var iHeaderHeight = jqTable.find('.sapUiTableHeaderRow').height() - 1;
-                    var iRowHeightMax = iHeaderHeight;
-                    var fnCalcRowHeight = function() {
-                        var iNewVisibleRowCount;
-                        var iRowCntCur = $oTableJs.getMinAutoRowCount();
-                        // On first run, just remember the curent min row count
-                        // On subsequent runs, check if min row count was decreased. If so, restore
-                        // it, wait for rerender and repeat the optimization
-                        if (iRowCntOrig === undefined) {
-                            iRowCntOrig = iRowCntCur;
-                            jqTable.data('_exfMinRows', iRowCntOrig);
-                        } else if (iRowCntCur < iRowCntOrig) {
-                            $oTableJs.setMinAutoRowCount(iRowCntOrig);
-                            setTimeout(fnCalcRowHeight, 0);
-                            return;
-                        }
-                        // Find the maximum height of immediate children of table cells
-                        iRowHeightMax = Math.max.apply(null, jqTable.find('.sapUiTableRow > td > *').map(
-                                function () {
-                                    return $(this).height();
-                                }
-                            ).get()
-                        );
-                        // If the maximum height is greater, than the default height, increase row
-                        // row height and decrease the minimum number of rows shown
-                        if (iRowHeightMax > iHeaderHeight) {
-                            iNewVisibleRowCount = Math.round(iRowCntOrig / (iRowHeightMax / iHeaderHeight));
-                            $oTableJs
-                                .setColumnHeaderHeight(iHeaderHeight)
-                                .setMinAutoRowCount(iNewVisibleRowCount)
-                                .setRowHeight(iRowHeightMax);
-                        }
-                    };
-                    $oTableJs.setRowHeight(0);
-                    fnCalcRowHeight();
-JS;
-    }
-    
+    /**
+     * Tells if the widget model indicates, that all rows have the same height.
+     *
+     * This is only an initial hint for `exfTableLayout`. The layout logic decides at runtime, based
+     * on the actual UI5 templates and the columns currently visible, whether text really wraps. The
+     * hint only keeps tables untouched, that never wrapped (no wrapping column, no variable-height
+     * template) - unless the user shows a wrapping column later.
+     *
+     * @return bool TRUE if no visible column is expected to wrap or to render variable-height content
+     */
     protected function hasFixedRowHeight() : bool
     {
         foreach ($this->getWidget()->getColumns() as $col) {
             $cellWidget = $col->getCellWidget();
             switch (true) {
+                // Hidden columns do not influence the row height
                 case $col->isHidden() === true:
                     continue 2;
                 case $cellWidget instanceof DisplayTemplate:
                     // DisplayTemplate can render variable-height HTML, so force row-height recalculation.
                     return false;
+                // An explicit cell height keeps the row height fixed regardless of wrapping
                 case $col->getCellWidget()->getHeight()->isUndefined() === false:
                     continue 2;
+                // A visible column, that is allowed to wrap, can produce higher rows
                 case $col->getNowrap() === false:
                     return false;
             }

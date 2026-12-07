@@ -58,6 +58,9 @@ class UI5DataTree extends UI5DataTable
             $numberOfExpandedLevelsJs = "";
         }
         
+        // Column widths and row heights are handled by Facades/js/exfTableLayout.js like in regular tables
+        $rowsUpdatedJs = $this->buildJsPropertyRowsUpdated();
+
         return <<<JS
 
         new sap.ui.table.TreeTable('{$this->getId()}', {
@@ -70,6 +73,7 @@ class UI5DataTree extends UI5DataTable
 	        selectionBehavior: {$selection_behavior},
             rowSelectionChange: function (oEvent) { {$this->buildJsPropertySelectionChange('oEvent')} },
             firstVisibleRowChanged: {$controller->buildJsEventHandler($this, self::EVENT_NAME_FIRST_VISIBLE_ROW_CHANGED, true)},
+            {$rowsUpdatedJs}
     		filter: {$controller->buildJsMethodCallFromView('onLoadData', $this)},
     		sort: {$controller->buildJsMethodCallFromView('onLoadData', $this)},
             columns: [
