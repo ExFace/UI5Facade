@@ -93,7 +93,7 @@ JS;
      * {@inheritDoc}
      * @see \exface\UI5Facade\Facades\Elements\UI5DataConfigurator::hasTabColumns()
      */
-    protected function hasTabColumns() : bool
+    public function hasTabColumns() : bool
     {
         return false;
     }

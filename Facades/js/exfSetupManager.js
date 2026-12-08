@@ -517,6 +517,9 @@
                     });
                 }
                 oDataTable.attachEvent("columnResize", (oEvent) => {
+                    // The flag is set by exfTableLayout.js (AUTO_RESIZING_KEY) while the columns are
+                    // resized automatically. It is read directly here to keep this file independent of that
+                    // module. Change the key in both files together.
                     if (oDataTable.data("_exfIsAutoResizing")) {
                         return; // ignore automatic resizes
                     }

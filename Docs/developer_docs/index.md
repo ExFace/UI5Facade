@@ -11,6 +11,7 @@
 5. [Translations](translations.md)
 6. [Modifications made to UI5](UI5_modifications.md) - things, that could not be handled "outside" and needed a hack.
 7. [Slick Gallery in UI5](SlickGallery.md)
+8. [Table layout: wrapping rows, column widths and scrolling](Facade_elements/DataTable_layout.md)
 
 ## Live widget-link values
 
