@@ -16,12 +16,14 @@ use exface\Core\DataTypes\SortingDirectionsDataType;
 use exface\Core\Exceptions\Widgets\WidgetLogicError;
 use exface\Core\DataTypes\StringDataType;
 use exface\Core\Interfaces\Actions\iModifyData;
+use exface\Core\Interfaces\Actions\iDeleteData;
 use exface\Core\Interfaces\Actions\iCallOtherActions;
 use exface\UI5Facade\Facades\Interfaces\UI5DataElementInterface;
 use exface\Core\Widgets\Parts\DataRowGrouper;
 use exface\Core\Widgets\DataTable;
 use exface\Core\DataTypes\NumberDataType;
 use exface\Core\Widgets\DisplayTemplate;
+use exface\Core\Widgets\MenuButton;
 use exface\Core\Widgets\Popup;
 
 /**
@@ -66,6 +68,20 @@ class UI5DataTable extends UI5AbstractElement implements UI5DataElementInterface
     {
         $this->initViaTrait();
         $this->getConfiguratorElement()->setIncludeColumnsTab(true);
+    }
+
+    /**
+     * Registers delete cleanup before toolbar handlers are generated, including for DataTree.
+     *
+     * {@inheritDoc}
+     * @see UI5DataElementTrait::buildJsConstructor()
+     */
+    public function buildJsConstructor($oControllerJs = 'oController') : string
+    {
+        if ($this->getWidget()->getMultiSelect() === true) {
+            $this->registerDeleteSelectionScripts($this->getWidget()->getButtons());
+        }
+        return $this->buildJsConstructorViaTrait($oControllerJs);
     }
     
     protected function buildJsConstructorForControl($oControllerJs = 'oController') : string
@@ -1509,6 +1525,76 @@ JS;
 
         return $data;
     }()
+JS;
+    }
+
+    /**
+     * Registers UID-specific cleanup on delete buttons using this table as their input.
+     *
+     * @param \exface\Core\Widgets\Button[] $buttons
+     */
+    protected function registerDeleteSelectionScripts(array $buttons): void
+    {
+        foreach ($buttons as $button) {
+            if ($button instanceof MenuButton) {
+                $this->registerDeleteSelectionScripts($button->getButtons());
+            }
+            if (! $button->hasAction() || $button->getInputWidget() !== $this->getWidget()) {
+                continue;
+            }
+            $action = $button->getAction();
+            if (! $action instanceof iDeleteData) {
+                continue;
+            }
+            $script = $this->buildJsSelectionRemoveDeletedRows($action, 'params.data');
+            if ($script !== '') {
+                $this->getFacade()->getElement($button)->addOnSuccessScript(
+                    "if (typeof oResultModel !== 'undefined' && oResultModel.getProperty('/success') !== undefined) { $script }"
+                );
+            }
+        }
+    }
+
+    /**
+     * Removes the submitted UIDs from the saved selection after a successful delete.
+     *
+     * Other selections, including those on other pages, are preserved.
+     * Mapped inputs and deletes on other objects cannot reliably identify deleted table rows.
+     */
+    private function buildJsSelectionRemoveDeletedRows(iDeleteData $action, string $oRequestDataJs): string
+    {
+        $widget = $this->getWidget();
+        if ($widget->getMultiSelect() !== true || ! $widget->hasUidColumn()) {
+            return '';
+        }
+        $object = $widget->getMetaObject();
+        if (! $action->getMetaObject()->isExactly($object) || $action->getInputMapper($object) !== null) {
+            return '';
+        }
+        $uidColJs = $this->escapeString($widget->getUidColumn()->getDataColumnName());
+        $objectIdJs = $this->escapeString($object->getId());
+        $tableIdJs = $this->escapeString($this->getId());
+        return <<<JS
+
+            (function(oRequestData) {
+                if (oRequestData?.oId !== {$objectIdJs} || ! Array.isArray(oRequestData.rows)) {
+                    return;
+                }
+                const oTable = sap.ui.getCore().byId({$tableIdJs});
+                const oModelSelected = oTable?.getModel('{$this->getModelNameForSelections()}');
+                const aSelectedRows = oModelSelected?.getProperty('/rows');
+                if (! aSelectedRows?.length) {
+                    return;
+                }
+                const sUidCol = {$uidColJs};
+                const oDeletedUids = new Set(oRequestData.rows
+                    .map(oRow => oRow?.[sUidCol])
+                    .filter(mUid => mUid !== undefined && mUid !== null && mUid !== ''));
+                const aRemainingRows = aSelectedRows.filter(oRow => ! oDeletedUids.has(oRow[sUidCol]));
+                if (aRemainingRows.length !== aSelectedRows.length) {
+                    oModelSelected.setProperty('/rows', aRemainingRows);
+                }
+            })({$oRequestDataJs});
 JS;
     }
 
