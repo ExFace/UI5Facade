@@ -3,8 +3,8 @@ namespace exface\UI5Facade\Facades\Elements;
 
 use exface\Core\Facades\AbstractAjaxFacade\Elements\JsInputCustomTrait;
 use exface\UI5Facade\Facades\Interfaces\UI5ControllerInterface;
-use exface\Core\Interfaces\Actions\ActionInterface;
 use exface\Core\DataTypes\StringDataType;
+use exface\Core\Interfaces\Widgets\iFillEntireContainer;
 
 /**
  * Creates a sap.ui.core.HTML for InputCustom widgets
@@ -65,7 +65,7 @@ JS;
             $appendCssJs = "$('head').append($('<style id=\"{$this->getId()}_css\">{$css}</style>'));";
         }
         
-        return <<<JS
+        $html = <<<JS
 
         new sap.ui.core.HTML("{$this->getId()}", {
             content: "{$this->escapeJsTextValue($widget->getHtml())}",
@@ -83,6 +83,18 @@ JS;
         })
 
 JS;
+        if (! $widget->hasToolbars()) {
+            return $html;
+        }
+
+        $items = [];
+        foreach ($widget->getToolbars() as $toolbar) {
+            $items[] = $this->getFacade()->getElement($toolbar)->buildJsConstructor($oControllerJs);
+        }
+        $fill = $widget instanceof iFillEntireContainer;
+        $items[] = $fill ? $html . ".setLayoutData(new sap.m.FlexItemData({growFactor: 1, minHeight: '0px'}))" : $html;
+        return 'new sap.m.VBox({width: "100%", fitContainer: ' . $this->escapeBool($fill)
+            . ', items: [' . implode(",\n", $items) . ']})';
     }
     
     /**
