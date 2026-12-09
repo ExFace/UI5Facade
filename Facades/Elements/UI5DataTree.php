@@ -25,6 +25,41 @@ class UI5DataTree extends UI5DataTable
     }
 
     /**
+     * Nested tree rows cannot be addressed by a numeric /rows/N index, so preserve
+     * the full path suffix after /rows/ for row selection.
+     *
+     * {@inheritDoc}
+     * @see UI5DataTable::buildJsClickGetRowIndex()
+     * @param string $oDomElementClickedJs
+     * @return string JS expression yielding the model path suffix after '/rows/' (e.g. "2/_children/0") or -1.
+     */
+    protected function buildJsClickGetRowIndex(string $oDomElementClickedJs) : string
+    {
+        return <<<JS
+(function(domEl){
+    var domRow = $(domEl).closest('tr')[0];
+    if (!domRow || !domRow.id) {
+        // No row with a control ID was found.
+        return -1;
+    }
+    var oRow = sap.ui.getCore().byId(domRow.id);
+    if (!oRow || typeof oRow.getBindingContext !== 'function') {
+        // No row control can provide a binding context.
+        return -1;
+    }
+    var oContext = oRow.getBindingContext();
+    var sPath = oContext ? oContext.getPath() : '';
+    var sPrefix = '/rows/';
+    if (typeof sPath !== 'string' || sPath.indexOf(sPrefix) !== 0 || sPath.length === sPrefix.length) {
+        // The binding context does not identify a row under /rows/.
+        return -1;
+    }
+    return sPath.substring(sPrefix.length);
+})({$oDomElementClickedJs})
+JS;
+    }
+
+    /**
      * {@inheritDoc}
      * @see UI5DataElementTrait::buildJsToolbarContent())
      */

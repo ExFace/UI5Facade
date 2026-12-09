@@ -2596,6 +2596,7 @@ JS;
     
     /**
      * Returns the JS code to select the row with the zero-based index $iRowIdxJs and scroll it into view.
+     * For DataTree, $iRowIdxJs may be a model path suffix (e.g. "2/_children/0") because rows are matched via '/rows/' + iRowIdx.
      * 
      * @param string $oTableJs
      * @param string $iRowIdxJs
