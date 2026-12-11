@@ -71,9 +71,7 @@ class UI5StateInputSelect extends UI5InputSelect
      */
     protected function buildJsOptionsFilter(string $currentStateJs, bool $filter) : string
     {
-        $widget = $this->getWidget();
-        $reachableJs = json_encode((object) $widget->getReachableStateIds());
-        $defaultStateJs = json_encode($widget->getDefaultStateId());
+        $reachableJs = json_encode((object) $this->getWidget()->getReachableStateIds());
         $nullKeyJs = json_encode(EXF_LOGICAL_NULL);
         $filterJs = $filter ? 'true' : 'false';
         
@@ -84,7 +82,7 @@ class UI5StateInputSelect extends UI5InputSelect
             if (! oCombo) return;
             var mState = {$currentStateJs};
             var oReachable = {$reachableJs};
-            var sState = (mState === undefined || mState === null || mState === '') ? {$defaultStateJs} : String(mState);
+            var sState = (mState === undefined || mState === null) ? '' : String(mState);
             var aReachable = {$filterJs} ? oReachable[sState] : undefined;
             var sSelectedKey = oCombo.getSelectedKey();
             
