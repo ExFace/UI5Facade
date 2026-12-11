@@ -117,6 +117,9 @@ The Filters tab renders the configurator's regular ExFace filter widgets in a re
 date inputs, range filters, relation inputs, validation, and data-type-specific behavior continue
 to work as configured in the metamodel.
 
+The grid uses `sapUiSmallMarginTop` to separate the filters from the dialog's tab header,
+including when the configured table has `hide_header: true`.
+
 Visible filters are shown in the grid. Hidden filters are still constructed because they may carry
 fixed or programmatically supplied request values. Optional filters are constructed hidden and are
 offered through Advanced Search instead. Pressing Enter in a suitable filter input triggers the
@@ -265,11 +268,18 @@ actual table order. This preserves the position of unchecked columns instead of 
 end. It also evaluates `hidden_if`: a currently hidden column is not toggleable, while a column
 whose condition is false remains available for personalization.
 
-On OK, `UI5DataTable::buildJsRefreshPersonalization()` applies order and effective visibility to
-either `sap.ui.table.Table` or a responsive `sap.m.Table`. Optional column controls and cells are
+When the controller initializes, `UI5DataTable::buildJsRefreshPersonalization()` adds initially
+visible optional columns before the first data load. For example, `WidgetModifyingBehavior`
+registers its `add_columns` entries as optional configurator columns, even when an entry has
+`visibility: normal`. Without this initial step, the configurator would show the column as selected,
+but the table would not display or request it until the user pressed OK.
+
+On OK, the same method applies order and effective visibility to either `sap.ui.table.Table` or a
+responsive `sap.m.Table`. Optional column controls and cells are
 created as controller-dependent objects because the configurator itself is constructed before the
 table. Columns controlled by a saved setup carry `_exfChangedBySetup`, preventing `hidden_if` from
 silently overriding the user's setup. Manual widths are tracked separately in `_exfCustomColWidth`.
+Locally saved setups are restored asynchronously and may cause a subsequent refresh.
 
 The current column list is also sent with every data request. Normal reads include visible columns
 plus technically required hidden and `hidden_if` columns; exports send only visible columns.

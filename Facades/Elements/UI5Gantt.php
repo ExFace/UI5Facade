@@ -405,11 +405,24 @@ JS;
     }
 
     /**
+     * The rows of the tree table must keep their height to stay aligned with the rows of the Gantt chart.
+     *
+     * The chart draws its rows with a fixed height (see `getTableRowHeightPx()`), so the layout logic must
+     * not adapt the table rows to wrapping cells. Column widths are still optimized.
+     *
+     * {@inheritDoc}
+     * @see \exface\UI5Facade\Facades\Elements\UI5DataTable::hasAdjustableRowHeight()
+     */
+    protected function hasAdjustableRowHeight() : bool
+    {
+        return false;
+    }
+
+    /**
      * Expand a max pane only after the inherited asynchronous column optimizer has finished.
      *
-     * @param string $oTableJs
-     * @param string $oModelJs
-     * @return string
+     * {@inheritDoc}
+     * @see \exface\UI5Facade\Facades\Elements\UI5DataTable::buildJsUiTableColumnResize()
      */
     protected function buildJsUiTableColumnResize(string $oTableJs, string $oModelJs) : string
     {
@@ -431,6 +444,14 @@ JS;
             (function(){
                 {$resizeJs}
             })();
+            // The optimizer postpones the resize while UI5 does not show the loaded rows yet (see
+            // exfTableLayout.resizeColumns()). The next layout update (rowsUpdated) performs it and calls
+            // this method again. Do not wait here: this method ignores calls while it is waiting, so
+            // waiting would swallow exactly that retry.
+            if (exfTableLayout.isColumnSizingPending({$oTableJs})) {
+                {$oTableJs}._exfGanttColumnsSizing = false;
+                return;
+            }
             (function(){
                 var sPreviousWidths;
                 var iStableFrames = 0;
@@ -442,12 +463,15 @@ JS;
                     }
                     // The optimizer can enqueue further header/min/max width updates. Wait for
                     // both the column properties and the rendered headers to settle, not a timer count.
+                    // The optimizer itself may also postpone the resize until UI5 rendered the loaded
+                    // rows (see exfTableLayout.resizeColumns()): unchanged widths do not mean "sized" then.
                     var sWidths = JSON.stringify({$oTableJs}.getColumns().filter(function(oColumn){
                         return oColumn.getVisible();
                     }).map(function(oColumn){
                         return [oColumn.getWidth(), oColumn.getDomRef()?.getBoundingClientRect().width || 0];
                     }));
-                    iStableFrames = sWidths === sPreviousWidths && ! {$oTableJs}.data('_exfIsAutoResizing')
+                    iStableFrames = sWidths === sPreviousWidths && ! exfTableLayout.isAutoResizing({$oTableJs})
+                        && ! exfTableLayout.isColumnSizingPending({$oTableJs})
                         ? iStableFrames + 1 : 0;
                     sPreviousWidths = sWidths;
                     if (iStableFrames >= 3) {
@@ -459,6 +483,11 @@ JS;
                     } else {
                         // Leave the initial split intact; rendering/show/resize can retry later.
                         {$oTableJs}._exfGanttColumnsSizing = false;
+                        // A new data load may have requested column sizing while this method was
+                        // waiting and ignored the request. Retry it now.
+                        if (exfTableLayout.isColumnSizingPending({$oTableJs})) {
+                            exfTableLayout.update({$oTableJs});
+                        }
                     }
                 };
                 requestAnimationFrame(fnWaitForColumns);

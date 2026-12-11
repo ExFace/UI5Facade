@@ -25,6 +25,14 @@ events. Value-bound tooltip changes update the host directly without rebuilding
 the editor or disturbing focus. Validation messages take precedence over hints.
 UI5 rerenders preserve active source and dispose the previous instance;
 destruction also restores fullscreen content and releases observers.
+UI5 keeps a control, e.g. in a closed dialog, after removing its DOM, while
+`MarkianAdapter` destroys the Markian instance as soon as its host leaves the
+document. The control passes `fnOnDetach` to `MarkianAdapter.mount()` to take over the
+current draft, drop the destroyed handle and mount a new editor on the next
+rendering. The draft takes precedence over the bound `value` property until
+a new value is set; see the
+[adapter lifecycle](https://github.com/exface/core/blob/1.x-dev/Docs/developer_docs/Facades/Common_JS_libraries/Markian_adapter_lifecycle.md)
+for custom integrations.
 Fullscreen registers with UI5 modal focus handling and tracks the visual viewport.
 Viewers retain Markdown source, base URLs and configured link targets.
 
@@ -38,6 +46,10 @@ Inline code and code blocks use a subtle theme-aware background distinct from
 the document surface in light and dark themes.
 Read-only viewers use the same text size, line height, link colours and code
 styling, with native UI5 text colours and a transparent, unpadded document surface.
+AIChat uses the same theme typography for Markdown messages. Agent replies also
+use the UI5 text and link colours, without changing the layout or the distinct
+colours of outgoing bubbles and error panels. Code blocks keep Markian's
+background paired with its syntax highlighting palette for readability.
 The editor and popup text fields also use UI5's native field underline styling,
 including its theme-defined colour rather than a hard-coded black line.
 Toolbar button/dropdown hover states match native transparent UI5 buttons:
@@ -68,7 +80,8 @@ Serve the installation's vendor directory over HTTP and open
 `Tests/JavaScript/Markdown.html`; run the exported
 `runUI5MarkdownRegression()` from `UI5Markdown.mjs`. It exercises native UI5
 bindings, model reset, editor/viewer rerenders, validation, disabled editing,
-fullscreen focus and disposal against the packaged Markian assets.
+dialog reopen with an edited draft and new prefill, fullscreen focus and disposal
+against the packaged Markian assets.
 
 `runUI5MarkdownThemeRegression()` from `UI5MarkdownTheme.mjs` compares rendered
 editor/viewer fonts, code styling, padding, corners, toolbar sizes and icons against native UI5 controls in

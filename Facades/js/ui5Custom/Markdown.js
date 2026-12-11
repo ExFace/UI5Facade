@@ -66,16 +66,29 @@ sap.ui.define([
                 disabled: !this.getEnabled()
             });
             var domHost = this.getDomRef("editor");
-            domHost.addEventListener("change", function (oEvent) {
+            // Remember the listener to remove it on rerender: UI5 may reuse the host element and listeners
+            // would otherwise pile up and fire the change event multiple times
+            this._removeChangeListener();
+            this._fnChangeListener = function (oEvent) {
                 if (oEvent.target !== domHost || !oControl._oEditor) return;
                 var sValue = oControl._oEditor.get();
                 oControl.setProperty("value", sValue, true);
                 oControl.fireChange({value: sValue});
-            });
+            };
+            this._domChangeHost = domHost;
+            domHost.addEventListener("change", this._fnChangeListener);
             if (!this.getViewer()) {
                 oOptions.onFullscreenEnter = this._enterFullscreen.bind(this);
             }
-            this._oEditor = window.MarkianAdapter.mount(domHost, oOptions, this.getViewer(), oConfig.mermaidSource, oConfig.allowImages);
+            // UI5 keeps the control (e.g. in a closed dialog) after removing its DOM, while the adapter
+            // destroys the editor with the DOM. Take over the draft and drop the dead handle, so the
+            // next rendering starts a new editor instead of reading a destroyed one.
+            this._oEditor = window.MarkianAdapter.mount(domHost, oOptions, this.getViewer(), oConfig.mermaidSource, oConfig.allowImages, function (sDraft, oEditor) {
+                if (oControl._oEditor !== oEditor) return;
+                oControl._sDraft = sDraft;
+                oControl._oEditor = null;
+                oControl._removeChangeListener();
+            });
             if (!this.getViewer()) {
                 this._oEditor.instance.element.classList.add("exf-ui5-markian");
                 this._oEditor.instance.element.parentElement.style.height = "100%";
@@ -95,10 +108,22 @@ sap.ui.define([
          * Disposes observers, asynchronous renders and library-owned overlays together.
          */
         _destroyEditor: function () {
+            this._removeChangeListener();
             if (this._oEditor) {
                 this._oEditor.destroy();
                 this._oEditor = null;
             }
+        },
+
+        /**
+         * Removes the change listener of the previous rendering from its host element.
+         */
+        _removeChangeListener: function () {
+            if (this._domChangeHost && this._fnChangeListener) {
+                this._domChangeHost.removeEventListener("change", this._fnChangeListener);
+            }
+            this._domChangeHost = null;
+            this._fnChangeListener = null;
         },
 
         /**

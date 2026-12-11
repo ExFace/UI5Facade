@@ -117,6 +117,44 @@ export async function runUI5MarkdownRegression() {
         oDialog.open();
         await wait(600);
         await oControl._oEditor.ready;
+        const closeDialog = async () => {
+            await new Promise(fnResolve => {
+                oDialog.attachEventOnce('afterClose', fnResolve);
+                oDialog.close();
+            });
+            await wait(0);
+        };
+        const openDialog = async () => {
+            oDialog.open();
+            await wait(600);
+            await oControl._oEditor.ready;
+        };
+        // A real user edit does not touch the one-way draft set via setValue() above
+        const oFirstDialogEditor = oControl._oEditor;
+        const iChangesBeforeEdit = iChanges;
+        oControl._oEditor.instance.setMode('raw');
+        await wait();
+        const domDialogSource = oControl.getDomRef().querySelector('.markian-source [contenteditable="true"]');
+        domDialogSource.focus();
+        document.getSelection().selectAllChildren(domDialogSource);
+        document.execCommand('insertText', false, '# Edited in dialog');
+        await wait();
+        check(oControl._oEditor.get() === '# Edited in dialog', 'Dialog edit did not reach the editor');
+        check(iChanges === iChangesBeforeEdit + 1, 'Rerenders accumulated change listeners or lost the edit event');
+        // The editor can be newer than the control property (e.g. a stale binding refresh): the draft must win
+        oControl.setProperty('value', '# Stale property', true);
+        await closeDialog();
+        check(oControl._oEditor !== oFirstDialogEditor, 'Closed dialog retained the disposed Markian editor');
+        check(oControl.getValue() === '# Edited in dialog', 'Closing the dialog lost the edited draft');
+        await openDialog();
+        check(oControl._oEditor !== oFirstDialogEditor, 'Reopened dialog reused the disposed Markian editor');
+        check(oControl.getValue() === '# Edited in dialog', 'Reopened dialog did not restore the edited draft');
+        check(oControl.getDomRef().querySelectorAll('.markian').length === 1, 'Reopening duplicated the editor');
+        await closeDialog();
+        oModel.setProperty('/rows/1/markdown', '# Reopened\n\nPrefill');
+        await openDialog();
+        check(oControl.getValue() === '# Reopened\n\nPrefill', 'Reopened dialog did not apply the new prefill');
+        aResults.push('dialog close and reopen with an edited draft and updated prefill');
         await oControl._oEditor.instance.execute('fullscreen');
         const domFullscreen = oControl._oEditor.instance.element;
         check(domFullscreen.parentNode.id === 'sap-ui-static', 'Fullscreen remains clipped inside the dialog');
