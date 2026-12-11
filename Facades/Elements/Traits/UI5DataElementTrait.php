@@ -2542,6 +2542,49 @@ JS;
         return "(Object.keys({$this->buildJsEditableChangesModelGetter($oTableJs)}.getProperty('/changes')).length > 0)";
     }
     
+    /**
+     * Returns JS that marks the value of a cell as saved: removes it from the unsaved changes and makes it the new baseline.
+     * 
+     * Use this once the new value is known to be persisted by other means (e.g. by a button triggered
+     * from the cell). Otherwise, the value would still be treated as unsaved change and, thus, would 
+     * e.g. require confirmation when refreshing the table.
+     * 
+     * @param string $uidJs JS expression yielding the UID of the row
+     * @param string $colNameJs JS expression yielding the data column name of the cell
+     * @param string $valueJs JS expression yielding the saved value
+     * @return string
+     */
+    public function buildJsEditableChangesCommitCell(string $uidJs, string $colNameJs, string $valueJs) : string
+    {
+        $widget = $this->getWidget();
+        if (! ($widget instanceof iCanEditData) || ! $widget->isEditable() || $widget->hasUidColumn() === false) {
+            return '';
+        }
+        $uidColName = $widget->getUidColumn()->getDataColumnName();
+        
+        return <<<JS
+
+            (function(oTable, sUid, sCol, mVal){
+                var oChangesModel = oTable.getModel('{$this->getModelNameForChanges()}');
+                var oChanges = oChangesModel.getProperty('/changes');
+                var oDataLastLoaded = oTable.getModel('{$this->getModelNameForDataLastLoaded()}').getData();
+                var oRowLast = ((oDataLastLoaded || {}).rows || []).find(function(oRow){
+                    return oRow['{$uidColName}'] === sUid;
+                });
+                if (oRowLast) {
+                    oRowLast[sCol] = mVal;
+                }
+                if (oChanges[sUid]) {
+                    delete oChanges[sUid][sCol];
+                    if (Object.keys(oChanges[sUid]).length === 0) {
+                        delete oChanges[sUid];
+                    }
+                    oChangesModel.setProperty('/changes', oChanges);
+                }
+            })(sap.ui.getCore().byId('{$this->getId()}'), {$uidJs}, {$colNameJs}, {$valueJs});
+JS;
+    }
+    
     protected function buildJsEditableChangesModelGetter(string $oTableJs = null) : string
     {
         return ($oTableJs ?? "sap.ui.getCore().byId('{$this->getId()}')") . ".getModel('{$this->getModelNameForChanges()}')";
