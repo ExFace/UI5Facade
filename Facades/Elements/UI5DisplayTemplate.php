@@ -2,6 +2,7 @@
 namespace exface\UI5Facade\Facades\Elements;
 
 use exface\Core\DataTypes\StringDataType;
+use exface\Core\Facades\AbstractAjaxFacade\Formatters\JsBooleanFormatter;
 use exface\UI5Facade\Facades\Interfaces\UI5ControllerInterface;
 use exface\UI5Facade\Facades\UI5PropertyBinding;
 
@@ -37,6 +38,7 @@ class UI5DisplayTemplate extends UI5Display
         $phs = StringDataType::findPlaceholders($html);
         $phVals = [];
         $partsJs = [];
+        $formattedValuesJs = [];
         // Each placeholder becomes a numbered slot in the markup and a part of the values binding at the
         // same position - that index is what tells the control which value belongs to which slot.
         foreach ($widget->getBindings() as $i => $widgetBinding) {
@@ -44,23 +46,45 @@ class UI5DisplayTemplate extends UI5Display
             $ui5Binding = new UI5PropertyBinding($this, 'values', $widgetBinding);
             $partsJs[] = $this->buildJsBindingPart($ui5Binding->getModelBindingPath());
             $phVals[$ph] = '[[exf-slot-' . $i . ']]';
+
+            // Attribute placeholders are formatted with the data type of their attribute (e.g. the date
+            // format), so the template shows the same values as regular display widgets. Formulas and
+            // static values are passed through as they are.
+            $valueJs = "arguments[{$i}]";
+            if ($widgetBinding->isBoundToAttribute() && null !== $dataType = $widgetBinding->getDataType()) {
+                $formatter = $this->getFacade()->getDataTypeFormatter($dataType);
+                // Values are rendered as escaped text, so booleans must be formatted as plain text
+                // instead of the default HTML checkbox markup.
+                $formattedJs = $formatter instanceof JsBooleanFormatter
+                    ? $formatter->buildJsFormatter($valueJs, false)
+                    : $formatter->buildJsFormatter($valueJs);
+                // Keep empty values empty instead of letting formatters turn them into placeholders
+                // or invalid values (e.g. an empty date).
+                $valueJs = "({$valueJs} == null || {$valueJs} === '' ? {$valueJs} : {$formattedJs})";
+            }
+            $formattedValuesJs[] = $valueJs;
         }
 
         // replace placeholders, and pass workbench to evaluate formulas 
         $html = StringDataType::replacePlaceholders($html, $phVals, true, false, $this->getWorkbench());
 
         // Binding all placeholders as a single composite binding means one property update per row
-        // instead of one per placeholder. The formatter just collects the parts into an array.
+        // instead of one per placeholder. The formatter collects the formatted values of all parts into an
+        // array. Values are formatted here and not by part formatters, because with a single placeholder
+        // UI5 replaces the part formatter with this one.
         if (empty($partsJs)) {
             $settingsJs = '';
         } else {
             $parts = implode(', ', $partsJs);
+            $formattedValues = implode(', ', $formattedValuesJs);
             $settingsJs = <<<JS
 
             values: {
                 parts: [{$parts}],
                 formatter: function() {
-                    return Array.prototype.slice.call(arguments);
+                    return [
+                        {$formattedValues}
+                    ];
                 }
             }
 
