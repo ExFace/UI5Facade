@@ -292,7 +292,26 @@ JS;
                 // input-widget collection, so the action runs on this exact row without touching
                 // the table selection. `oId` is the row object's meta object id (cell object = row).
                 $requestDataJs = "{ oId: {$objIdJs}, rows: (oRow !== undefined && oRow !== null ? [oRow] : []) }";
-                $triggerJs = "function(oRow) { {$btnEl->buildJsClickFunction(null, $requestDataJs)}; }";
+                $commitJs = '';
+                if ($widget->getRefreshOnOptionSelected()) {
+                    // The cell value is saved by the button's action, so it must not remain an unsaved
+                    // change of the table - otherwise the refresh after the action would ask the user
+                    // to confirm discarding it. The new value is injected explicitly because the model
+                    // might not be updated yet when the segment is pressed.
+                    $dataEl = $this->getFacade()->getElement($widget->getDataColumn()->getDataWidget());
+                    $colNameJs = json_encode($widget->getDataColumn()->getDataColumnName());
+                    $uidColNameJs = json_encode($dataEl->getWidget()->hasUidColumn() ? $dataEl->getWidget()->getUidColumn()->getDataColumnName() : '');
+                    $commitJs = <<<JS
+
+                    if (oRow !== undefined && oRow !== null) {
+                        oRow = Object.assign({}, oRow);
+                        oRow[{$colNameJs}] = {$keyJs};
+                        var sRowUid = oRow[{$uidColNameJs}];
+                        {$dataEl->buildJsEditableChangesCommitCell('sRowUid', $colNameJs, $keyJs)}
+                    }
+JS;
+                }
+                $triggerJs = "function(oRow) { {$commitJs} {$btnEl->buildJsClickFunction(null, $requestDataJs)}; }";
             } else {
                 // Container context: register the button as a hidden dependent and trigger it via
                 // its controller handler, which collects input data from the input widget itself.
