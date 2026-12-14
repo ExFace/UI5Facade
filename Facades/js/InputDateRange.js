@@ -194,6 +194,9 @@ sap.ui.define([
                 const optionsPage = navigation.getPages()[0];
                 const originalHeight = popup.getContentHeight();
                 optionsPage.addStyleClass("exfDateRangeOptionsPage");
+                // Same compact density as the type-ahead suggestion list.
+                // Detail pages (calendar, inputs) keep the regular density.
+                optionsPage.addStyleClass("sapUiSizeCompact");
                 this._setOptionsPopupLayout = showOptions => {
                     popup.toggleStyleClass("exfDateRangeOptionsPopup", showOptions);
                     popup.setContentHeight(showOptions ? "auto" : originalHeight);
@@ -211,6 +214,7 @@ sap.ui.define([
                 icon: "sap-icon://navigation-right-arrow",
                 press: () => setGroupExpanded(header, items, !header.getExpanded())
             });
+            header.addStyleClass("exfDateRangeGroupHeader");
             this._currentOptionGroup = {header, items};
             return header;
         },
@@ -247,13 +251,42 @@ sap.ui.define([
 
         _createListItem: function (option) {
             const item = DynamicDateRange.prototype._createListItem.call(this, option);
+            // Show the resulting dates beside options that apply immediately,
+            // like UI5 does in the type-ahead suggestions.
+            if (this._isFixedOption(option)) {
+                item.setInfo(this._formatOptionDates(option));
+            }
             const group = this._currentOptionGroup;
             if (group) {
                 item.setVisible(false);
+                item.addStyleClass("exfDateRangeGroupItem");
                 group.items.push(item);
                 this._optionGroups.set(item, group.header);
             }
             return item;
+        },
+
+        /**
+         * Formats the dates an option resolves to right now - the same way the
+         * suggestion list does (e.g. "01.12.2026 – 31.12.2026").
+         */
+        _formatOptionDates: function (option) {
+            let dates;
+            try {
+                dates = this.toDates({operator: option.getKey(), values: []});
+            } catch (e) {
+                return "";
+            }
+            if (!dates?.length) {
+                return "";
+            }
+            if (!this._optionDatesFormatter) {
+                const formatOptions = Object.create(this._getFormatter()._dateFormatter.oFormatOptions);
+                formatOptions.singleIntervalValue = true;
+                formatOptions.interval = true;
+                this._optionDatesFormatter = DateFormat.getInstance(formatOptions);
+            }
+            return this._optionDatesFormatter.format(Array.from(dates));
         },
 
         _handleOptionPress: function (event) {
@@ -285,6 +318,7 @@ sap.ui.define([
 
         setRangeFormat: function (format) {
             this.setProperty("rangeFormat", format);
+            this._optionDatesFormatter = null;
             return this.setFormatter(DynamicDateFormat.getInstance({date: {pattern: this.getRangeFormat()}}));
         },
 
@@ -439,7 +473,9 @@ sap.ui.define([
                 getValueHelpOutput: select,
                 format: () => caption,
                 parse: text => text === caption ? select() : null,
-                toDates: value => value.values
+                // Type-ahead suggestions pass no values, so resolve the preset
+                // to show its current dates next to the caption like native options.
+                toDates: value => value.values?.length ? value.values : (resolve() || [])
             });
             presetSelections.set(option, select);
             if (preset.group && groupId === undefined) {

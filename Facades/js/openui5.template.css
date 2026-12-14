@@ -918,6 +918,39 @@ html[class*="sapUiTheme-sap_horizon"] .sapUiLoSplitter.sapUiLoSplitterV>.sapUiLo
 .exfDateRangeOptionsPopup .exfDateRangeOptionsPage > section {
     position: relative;
 }
+/* Make the date-range options look like the compact type-ahead suggestion list
+   (mirrors UI5's .sapMSuggestionsPopover rules for list items) */
+.exfDateRangeOptionsPage .sapMListUl > .sapMLIB.sapMSLIWrapping {
+    min-height: 2rem;
+}
+.exfDateRangeOptionsPage .sapMSLIWrapping > .sapMLIBContent > .sapMSLIDiv {
+    padding: 0.25rem 0;
+}
+.exfDateRangeOptionsPage .sapMSLITitleOnly {
+    font-size: 0.875rem;
+}
+.exfDateRangeOptionsPage .sapMSLIInfo {
+    color: var(--sapList_TextColor);
+}
+/* Group headers: bold like UI5 group headers (.sapMGHLI), but without the separator line.
+   The expand icon sits close to the left edge, so the caption starts at 2rem. */
+.exfDateRangeOptionsPage .sapMListUl > .sapMLIB.exfDateRangeGroupHeader {
+    padding-left: 0.5rem;
+}
+.exfDateRangeOptionsPage .exfDateRangeGroupHeader .sapMSLIImgIcon {
+    width: 1rem;
+    min-width: 1rem;
+    margin: 0 0.5rem 0 0;
+}
+.exfDateRangeOptionsPage .exfDateRangeGroupHeader .sapMSLITitleOnly {
+    font-family: var(--sapFontHeaderFamily);
+    font-size: var(--sapFontHeader6Size);
+    color: var(--sapList_TableGroupHeaderTextColor);
+}
+/* Align option captions with the caption of their group header */
+.exfDateRangeOptionsPage .sapMListUl > .sapMLIB.exfDateRangeGroupItem {
+    padding-left: 2rem;
+}
 
 .sapTntSideNavigation  .sapTntNLPopover.sapMPopover {
     z-index: 2 !important;
