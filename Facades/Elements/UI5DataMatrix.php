@@ -140,6 +140,23 @@ JS;
                     var oColNew = oColToCopy.clone();
                     var oTplNew = oColToCopy.getTemplate().clone();
                     oColNew.setTemplate(oTplNew);
+                    // Previously replaceAll() replaced the column name anywhere in the path, so
+                    // `measure/measure` became `column_a/column_a` and `measurement` got corrupted.
+                    // Now only an exact match of the leading segment is replaced, keeping the
+                    // placeholder key inside the cell: `measure/measure` -> `column_a/measure`.
+                    var rewritePath = function(sPath) {
+                        var sOld = oColModelToCopy.sDataColumnName;
+                        var sNew = oColModelNew.sDataColumnName;
+                        var iStart = sPath.indexOf('>') + 1;
+                        if (sPath.charAt(iStart) === '/') {
+                            iStart++;
+                        }
+                        var sRest = sPath.slice(iStart);
+                        if (sRest === sOld || sRest.startsWith(sOld + '/')) {
+                            return sPath.slice(0, iStart) + sNew + sRest.slice(sOld.length);
+                        }
+                        return sPath;
+                    };
                     // Get existing binding keys and use them to clone+modify all bindings
                     Object.keys(oTplNew.mBindingInfos).forEach(function (sProp) {
                         var oInfo = oTplNew.getBindingInfo(sProp);                    
@@ -150,10 +167,7 @@ JS;
                             oInfo.parts.forEach(function (oPart, i) {
                                 oPart = {...oPart};
                                 if (oPart.path) {
-                                    oPart.path = oPart.path.replaceAll(
-                                        oColModelToCopy.sDataColumnName,
-                                        oColModelNew.sDataColumnName
-                                    );
+                                    oPart.path = rewritePath(oPart.path);
                                 }
                                 aPartsNew.push(oPart);
                             });
@@ -161,10 +175,7 @@ JS;
                         }
                     
                         if (oInfoNew.path) {
-                            oInfoNew.path = oInfoNew.path.replaceAll(
-                                oColModelToCopy.sDataColumnName,
-                                oColModelNew.sDataColumnName
-                            );
+                            oInfoNew.path = rewritePath(oInfoNew.path);
                         }
                     
                         oTplNew.bindProperty(sProp, oInfoNew);
