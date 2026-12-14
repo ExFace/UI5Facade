@@ -611,8 +611,8 @@ JS;
                     
 JS;
 
-        // button to open the configrator
-        $openConfiguratorBtnJs = <<<JS
+        // button to open the configrator - not available if the configurator is hidden
+        $openConfiguratorBtnJs = $this->isConfiguratorHidden() ? '' : <<<JS
                     new sap.m.Button({
                         tooltip: "{$translator->translate('WIDGET.DATACONFIGURATOR.SETUPS_TAB_ALL')}",
                         icon: "sap-icon://action-settings",
@@ -1051,6 +1051,10 @@ JS;
     {
         // No button if configurator disabled explicitly
         if (! $this->hasConfigurator()) {
+            return '';
+        }
+        // No button if configurator is hidden - it still works in the background
+        if ($this->isConfiguratorHidden()) {
             return '';
         }
         // No button if configurator is shared
@@ -3656,6 +3660,20 @@ JS;
     protected function hasConfigurator() : bool
     {
         return ! $this->getWidget()->getConfiguratorWidget()->isDisabled();
+    }
+
+    /**
+     * Returns TRUE if the configurator (cog icon) is hidden.
+     * 
+     * A hidden configurator is still rendered and fully functional - e.g. its filters
+     * keep their prefill bindings and live references - only the buttons to open it are
+     * not shown. Header filters of dynamic pages and the filter summary are not affected.
+     * 
+     * @return bool
+     */
+    protected function isConfiguratorHidden() : bool
+    {
+        return $this->getWidget()->getConfiguratorWidget()->isHidden();
     }
 
     /**
