@@ -39,7 +39,17 @@ class UI5NavMenu extends UI5AbstractElement
         $output = <<<JS
 
 new sap.tnt.SideNavigation("{$this->getId()}_scrollContainer", {
-    expanded: false,
+    // Restore the state remembered right before navigating via the sidebar (see buildJsOnItemSelect()).
+    // The flag is read only once, so direct page loads still start with a collapsed sidebar.
+    expanded: (function(){
+        try {
+            var bExpanded = window.sessionStorage.getItem("{$this->getStorageKeyExpanded()}") === "1";
+            window.sessionStorage.removeItem("{$this->getStorageKeyExpanded()}");
+            return bExpanded;
+        } catch (oError) {
+            return false;
+        }
+    })(),
     visible: false,
     item: new sap.tnt.NavigationList("{$this->getId()}",{
         selectedKey: "{$selectedKey}",
@@ -300,6 +310,32 @@ JS;
         return $output;
     }
     
+    protected function getStorageKeyExpanded() : string
+    {
+        return 'exface.ui5.navmenu.expandedOnLoad';
+    }
+
+    /**
+     * Returns a JS function for the select event of page items: remembers whether the sidebar is
+     * expanded (so the next page can open it right away) and shows the busy indicator.
+     *
+     * @return string
+     */
+    protected function buildJsOnItemSelect() : string
+    {
+        return <<<JS
+function(){
+                var oSideNav = sap.ui.getCore().byId("{$this->getId()}_scrollContainer");
+                try {
+                    window.sessionStorage.setItem("{$this->getStorageKeyExpanded()}", oSideNav && oSideNav.getExpanded() ? "1" : "0");
+                } catch (oError) {
+                    // Ignore storage errors, navigation must still work.
+                }
+                sap.ui.core.BusyIndicator.show(0);
+            }
+JS;
+    }
+
     /**
      * 
      * @param UiPageTreeNodeInterface[] $menu
@@ -357,7 +393,7 @@ JS;
                 
                 // EOF {$node->getName()} SubMenu
                 ],
-            select: function(){sap.ui.core.BusyIndicator.show(0);}
+            select: {$this->buildJsOnItemSelect()}
         }),
 
 JS;
@@ -371,7 +407,7 @@ JS;
             text: "{$menuItemText}", 
             tooltip: "{$tooltip}",
             href: "{$url}",
-            select: function(){sap.ui.core.BusyIndicator.show(0);} 
+            select: {$this->buildJsOnItemSelect()}
         }),
 
 JS;
