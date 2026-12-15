@@ -41,7 +41,7 @@ of a mutation if needed.
 | Widget functions `dump_setup`, `apply_setup`, `clear_applied_setup`, `track_setup_changes`, `reset_setup_change_tracking` | [`Facades/Elements/UI5DataTable.php`](../../../Facades/Elements/UI5DataTable.php), `buildJsCallFunction()` |
 | Setups tab inside the P13n dialog, auto-apply on view show, reset behavior | [`Facades/Elements/UI5DataConfigurator.php`](../../../Facades/Elements/UI5DataConfigurator.php) |
 | Setups quick-select menu in the data toolbar | [`Facades/Elements/Traits/UI5DataElementTrait.php`](../../../Facades/Elements/Traits/UI5DataElementTrait.php), `buildJsSetupQuickSelectMenu()` |
-| `exface.openui5.P13nLayoutPanel` (host panel for the setups tab) | [`Facades/js/openui5.controls.js`](../../../Facades/js/openui5.controls.js) |
+| `exface.openui5.P13nLayoutPanel` (host panel for the setups tab), `exface.openui5.P13nColumnsPanelWithDescription` (columns tab with description column), `exface.openui5.P13AdvancedSearchPanel` | [`Facades/js/openui5.controls.js`](../../../Facades/js/openui5.controls.js) |
 | Setups table, its filters, columns and buttons (widget models) | `exface\Core\Widgets\DataTableConfigurator` |
 | Widget model function constants and their UXON docs | `exface\Core\Widgets\DataTable` (`FUNCTION_APPLY_SETUP`, `FUNCTION_DUMP_SETUP`, …) |
 | Persisted setups | Meta objects `exface.Core.WIDGET_SETUP` and `exface.Core.WIDGET_SETUP_USER` |
@@ -140,8 +140,12 @@ The payload is produced by `exfSetupManager.datatable.getConfiguration()` and co
 
 Notes on the contract:
 
+Notes on the contract:
+
 - `columns` uses `column_name`. Older setups used `attribute_alias`; `applyConfiguration()` still
   matches on it, so never drop that fallback.
+- Setup export omits permanently hidden columns (`hidden: true` or `visibility: "hidden"`).
+  Optional and `hidden_if` columns can still be saved, even when not currently visible.
 - `custom_width` only exists for columns the user resized manually (`_exfCustomColWidth`) and is
   only applied to `sap.ui.table.Table`.
 - `sorters` use UI5 directions (`Ascending`/`Descending`), matching the `/sorters` model path.

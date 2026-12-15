@@ -551,7 +551,8 @@ JS;
                         path: '{$this->getModelNameForConfig()}>/sortables',
                         template: new sap.m.P13nItem({
                             columnKey: "{{$this->getModelNameForConfig()}>attribute_alias}",
-                            text: "{{$this->getModelNameForConfig()}>caption}"
+                            text: "{{$this->getModelNameForConfig()}>caption}",
+                            tooltip: "{{$this->getModelNameForConfig()}>hint}"
                         })
                     },
                     sortItems: {
@@ -606,8 +607,9 @@ JS;
         
         return <<<JS
 
-                new sap.m.P13nColumnsPanel('{$this->getId()}_ColumnsPanel', {
+                new exface.openui5.P13nColumnsPanelWithDescription('{$this->getId()}_ColumnsPanel', {
                     title: "{$this->translate('WIDGET.DATATABLE.SETTINGS_DIALOG.COLUMNS')}",
+                    descriptionColumnTitle: "{$this->translate('WIDGET.DATATABLE.SETTINGS_DIALOG.COLUMN_DESCRIPTION')}",
                     visible: true,
                     changeColumnsItems: function(oEvent){
                         var aItems = oEvent.getParameters().items;
@@ -639,6 +641,7 @@ JS;
                         template: new sap.m.P13nItem({
                             columnKey: "{{$this->getModelNameForConfig()}>column_id}",
                             text: "{{$this->getModelNameForConfig()}>caption}",
+                            tooltip: "{{$this->getModelNameForConfig()}>description}",
                             visible: "{{$this->getModelNameForConfig()}>visible}"
                         })
                     },
@@ -778,17 +781,15 @@ JS;
         $widget = $this->getWidget();
 
         if ($this->hasTabColumns() === true) {
-            $cols = $widget->getDataWidget()->getColumns();
-            // Add all optional columns from the configurator here
-            if ($widget instanceof DataTableConfigurator && $widget->hasOptionalColumns()) {
-                $cols = array_merge($cols, $widget->getOptionalColumns());
-            }
+            $cols = $widget->getColumnsIncludingOptional();
+            $hints = $widget->getColumnHints();
             foreach ($cols as $col) {
                 $data[] = [
                     "attribute_alias" => $col->getAttributeAlias(),
                     "column_id" => $this->getFacade()->getElement($col)->getId(),
                     "column_name" => $col->getDataColumnName(),
                     "caption" => $col->getCaption(),
+                    "description" => $hints[$col->getId()] ?? null,
                     "hidden" => $col->isHidden(),
                     "visible" => $col->isHidden() || $col->getVisibility() === EXF_WIDGET_VISIBILITY_OPTIONAL ? false : true,
                     "visibleInitially" => $col->isHidden() || $col->getVisibility() === EXF_WIDGET_VISIBILITY_OPTIONAL ? false : true,
@@ -801,15 +802,24 @@ JS;
     }
 
     /**
+     * Builds the model of the fields offered by the advanced search, including their hints.
+     *
+     * Core decides which attributes are searchable and how they are described - see
+     * `DataConfigurator::getFilterableAttributes()` and `DataConfigurator::getFilterableAttributeHints()`.
+     * The hints do not contain debug information.
+     *
      * @return string
      */
     protected function buildJsonModelForSearchables() : string
     {
         $data = [];
-        foreach ($this->getWidget()->getFilterableAttributes() as $title => $alias) {
+        $widget = $this->getWidget();
+        $hints = $widget->getFilterableAttributeHints();
+        foreach ($widget->getFilterableAttributes() as $alias => $title) {
             $data[] = [
                 "attribute_alias" => $alias,
-                "caption" => $title
+                "caption" => $title,
+                "hint" => $hints[$alias] ?? null
             ];
         }
 
@@ -817,16 +827,23 @@ JS;
     }
 
     /**
+     * Builds the model of the fields offered by the sorting tab, including their hints.
+     *
+     * The hints are the same as in the columns tab and the advanced search - see
+     * `DataConfigurator::getSortableAttributeHints()` and `DataConfigurator::getColumnHints()`.
      *
      * @return string
      */
     protected function buildJsonModelForSortables() : string
     {
         $data = [];
-        foreach ($this->getWidget()->getSortableAttributes() as $title => $alias) {
+        $widget = $this->getWidget();
+        $hints = $widget->getSortableAttributeHints();
+        foreach ($widget->getSortableAttributes() as $alias => $title) {
             $data[] = [
                 "attribute_alias" => $alias,
-                "caption" => $title
+                "caption" => $title,
+                "hint" => $hints[$alias] ?? null
             ];
         }
         return json_encode($data, JSON_UNESCAPED_UNICODE);
@@ -1270,10 +1287,7 @@ JS;
         // enable in the columns tab of the configurator. Optional columns are not part of the data widget
         // when rendering, but users can filter over them, so they need parsers too (e.g. a hidden
         // DateTime column like "Changed on" would otherwise send "17.10.26 06:20" to the server as-is).
-        $cols = $dataWidget->getColumns();
-        if ($widget instanceof DataTableConfigurator && $widget->hasOptionalColumns()) {
-            $cols = array_merge($cols, $widget->getOptionalColumns());
-        }
+        $cols = $widget->getColumnsIncludingOptional();
         foreach ($cols as $col) {
             if (! $col->isFilterable() || ! $col->isBoundToAttribute()) {
                 continue;
@@ -1287,7 +1301,7 @@ JS;
         // source the panel uses for its field list (see buildJsonModelForSearchables()), so this guarantees
         // a parser for every selectable field. Aside from columns, it also contains attributes required
         // by formulas of calculated columns and the attributes of regular configurator filters.
-        foreach ($widget->getFilterableAttributes() as $alias) {
+        foreach ($widget->getFilterableAttributes() as $alias => $caption) {
             if (array_key_exists($alias, $dataTypes)) {
                 continue;
             }
