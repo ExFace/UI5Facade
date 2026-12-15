@@ -15,6 +15,7 @@ use exface\Core\Interfaces\Actions\iCreateData;
 use exface\Core\Interfaces\Actions\iUpdateData;
 use exface\Core\Actions\CopyData;
 use exface\Core\Interfaces\Actions\iDeleteData;
+use exface\Core\Facades\AbstractAjaxFacade\AbstractAjaxFacade;
 
 class UI5FacadeServerAdapter implements UI5ServerAdapterInterface
 {
@@ -320,16 +321,29 @@ JS;
         return $offlineDataEffect;
     }
     
+    /**
+     * Builds the JS for the read request of the server adapter.
+     * 
+     * Sends the request as POST if the params contain a serialized spreadsheet `prefill`: it can be too large for a URL.
+     * 
+     * @param string $oModelJs
+     * @param string $oParamsJs
+     * @param string $onModelLoadedJs
+     * @param string $onErrorJs
+     * @param string $onOfflineJs
+     * @return string
+     */
     protected function buildJsDataLoader(string $oModelJs, string $oParamsJs, string $onModelLoadedJs, string $onErrorJs = '', string $onOfflineJs = '') : string
     {
         $headers = ! empty($this->getElement()->getAjaxHeaders()) ? 'headers: ' . json_encode($this->getElement()->getAjaxHeaders()) . ',' : '';
         $method = $this->getElement()->getFacade()->getConfig()->getOption('FACADE.AJAX.READ.METHOD');
+        $prefillParam = AbstractAjaxFacade::REQUEST_PARAM_PREFILL_DATA;
         return <<<JS
                 
                 $oParamsJs.webapp = '{$this->getElement()->getFacade()->getWebapp()->getRootPage()->getAliasWithNamespace()}';                
 
                 return $.ajax({
-					type: '{$method}',
+					type: typeof {$oParamsJs}.{$prefillParam} === 'string' ? 'POST' : '{$method}',
 					url: '{$this->getElement()->getAjaxUrl()}',
                     {$headers}
 					data: {$oParamsJs},
