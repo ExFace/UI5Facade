@@ -1233,6 +1233,21 @@ JS;
     }
     
     /**
+     * Ignores action effects while the dialog is closed or being closed.
+     * 
+     * Closing a dialog triggers the effects of the action, that opened it. At that moment the dialog
+     * is still visible (closing animation) and may still hold the entered values. Without this check
+     * it would show the "not refreshed to keep unsaved changes" toast for its own effects.
+     * 
+     * {@inheritDoc}
+     * @see \exface\Core\Facades\AbstractAjaxFacade\Elements\JqueryContainerTrait::buildJsCheckIgnoreActionPerformed()
+     */
+    protected function buildJsCheckIgnoreActionPerformed() : string
+    {
+        return "(function(oCtrl){ return oCtrl === undefined || oCtrl.getModel('view').getProperty('/_closed') === true; })(sap.ui.getCore().byId('{$this->getId()}'))";
+    }
+    
+    /**
      * 
      * {@inheritDoc}
      * @see \exface\UI5Facade\Facades\Elements\UI5Form::buildJsFloatingToolbar()
