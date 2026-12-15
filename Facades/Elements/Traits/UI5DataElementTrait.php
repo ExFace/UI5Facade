@@ -1337,8 +1337,7 @@ JS;
                 $translator = $this->getWidget()->getWorkbench()->getCoreApp()->getTranslator();
                 $preventDataLoad = <<<JS
                     
-                    var oChanges = {$this->buildJsEditableChangesGetter()};
-                    if (oChanges !== undefined && ! $.isEmptyObject(oChanges)) {
+                    if ({$this->buildJsEditableChangesLostOnRefreshChecker()}) {
                         var oComponent = this.getOwnerComponent();
                         var oDialog = oComponent.showDialog('{$translator->translate('WIDGET.DATA.DISCARD_INPUT')}', '{$translator->translate('WIDGET.DATA.DISCARD_INPUT.TEXT')}', 'Warning');
                         var oResetButton = new sap.m.Button({
@@ -2524,6 +2523,19 @@ JS;
     protected function buildJsEditableChangesWatcherReset(string $oTableJs = null) : string
     {
         return $this->buildJsEditableChangesModelGetter($oTableJs) . ".setData({changes: {}, watching: false});";
+    }
+    
+    /**
+     * Returns a JS expression resolving to TRUE if a refresh would discard unsaved changes.
+     * 
+     * The data loader asks the user to confirm discarding the changes in this case. Override this
+     * method in elements, that do not track their changes in the UI5 changes model.
+     * 
+     * @return string
+     */
+    protected function buildJsEditableChangesLostOnRefreshChecker() : string
+    {
+        return "(function(oChanges){ return oChanges !== undefined && ! $.isEmptyObject(oChanges); })({$this->buildJsEditableChangesGetter()})";
     }
     
     protected function buildJsEditableChangesGetter(string $oTableJs = null) : string
