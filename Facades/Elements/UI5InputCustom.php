@@ -76,9 +76,16 @@ JS;
                 if ($('#{$this->getId()}_css').length === 0) {
                     $appendCssJs
                 }
-                sap.ui.core.ResizeHandler.register(sap.ui.getCore().byId('{$this->getId()}').getParent(), function(){
-                    {$widget->getScriptToResize()}
-                });
+                // The ResizeHandler only accepts controls or DOM nodes - skip elements like FormElement
+                var oResizeParent = sap.ui.getCore().byId('{$this->getId()}').getParent();
+                while (oResizeParent && ! (oResizeParent instanceof sap.ui.core.Control)) {
+                    oResizeParent = oResizeParent.getParent();
+                }
+                if (oResizeParent) {
+                    sap.ui.core.ResizeHandler.register(oResizeParent, function(){
+                        {$widget->getScriptToResize()}
+                    });
+                }
             }
         })
 

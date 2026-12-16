@@ -83,7 +83,14 @@ JS);
                 
                 // Re-render survey when something happens to the parent - e.g. if the tab is hidden/shown.
                 // Survey actually disappeared even if another tab was added before the survey tab!
-                sap.ui.core.ResizeHandler.register(oHtml.getParent(), fnMakeVisible);
+                // The ResizeHandler only accepts controls or DOM nodes - skip elements like FormElement
+                var oResizeParent = oHtml.getParent();
+                while (oResizeParent && ! (oResizeParent instanceof sap.ui.core.Control)) {
+                    oResizeParent = oResizeParent.getParent();
+                }
+                if (oResizeParent) {
+                    sap.ui.core.ResizeHandler.register(oResizeParent, fnMakeVisible);
+                }
                 
                 // Finally ensure the form is visible by default
                 fnMakeVisible();

@@ -199,12 +199,13 @@ JS;
      * Returns the SAP icon URI (e.g. "sap-icon://edit") for the given icon name
      * 
      * @param string $icon_name
+     * @param string|null $iconSet Overrides the widget's icon set, e.g. for icons inherited from a tile.
      * @return string
      */
-    protected function getIconSrc($icon_name)
+    protected function getIconSrc($icon_name, ?string $iconSet = null)
     {
         $widget = $this->getWidget();
-        if ($widget instanceof iHaveIcon) {
+        if ($iconSet === null && $widget instanceof iHaveIcon) {
             $iconSet = $widget->getIconSet();
         }
         
@@ -994,7 +995,9 @@ JS, false);
      * comfortable ResizeHandler, but it turns out, it does not always work. 
      * 
      * Known issues of the ResizeHandler being solved here:
-     * - Cannot attach a ResizeHandler to sap.m.IconTabFilter - JS error (missing DOM element?)
+     * - The ResizeHandler only accepts DOM nodes or controls. Plain elements like sap.m.IconTabFilter or
+     *   sap.ui.layout.form.FormElement produce an endless "parameter 1 is not of type 'Node'" error on every
+     *   resize check, so the listener is attached to the closest parent control instead.
      * - Extending/collapsing the header of a sap.f.DynamicPage does not trigger ResizeHandler at all
      * 
      * @return UI5AbstractElement
@@ -1007,7 +1010,7 @@ JS, false);
     var oDynamicPage = oController.findParentOfType(oControl, sap.f.DynamicPage);
     var oParent = oControl.getParent();
     
-    while (oParent instanceof sap.m.IconTabFilter) {
+    while (oParent && ! (oParent instanceof sap.ui.core.Control)) {
         oParent = oParent.getParent();
     }
     if (oParent) {
