@@ -119,7 +119,7 @@ trait UI5JExcelTrait {
     /**
      * Returns TRUE if unsaved changes are merged into the data when refreshing it from the server
      * 
-     * Override this method in elements, that send their changes with refresh requests.
+     * Override this method in elements, that merge their unsaved changes into refreshed data.
      * 
      * @return bool
      */
