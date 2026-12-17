@@ -16,6 +16,7 @@ use exface\Core\Interfaces\Widgets\iCanEditData;
 use exface\Core\Interfaces\Widgets\iHaveSidebar;
 use exface\Core\Interfaces\Widgets\iSupportMultiSelect;
 use exface\Core\Widgets\Data;
+use exface\Core\Widgets\Filter;
 use exface\Core\Widgets\DataColumn;
 use exface\Core\Widgets\DataTable;
 use exface\Core\Widgets\DataTableConfigurator;
@@ -40,6 +41,8 @@ use exface\Core\Exceptions\Facades\FacadeLogicError;
 use exface\Core\Exceptions\Widgets\WidgetConfigurationError;
 use exface\Core\Interfaces\Actions\ActionInterface;
 use exface\Core\Interfaces\Actions\iReadData;
+use exface\Core\Actions\ReadData;
+use exface\Core\DataTypes\ComparatorDataType;
 use exface\UI5Facade\Facades\Elements\ServerAdapters\UI5FacadeServerAdapter;
 use exface\UI5Facade\Facades\Elements\ServerAdapters\OfflineServerAdapter;
 use exface\Core\Facades\AbstractAjaxFacade\Interfaces\AjaxFacadeElementInterface;
@@ -1595,9 +1598,10 @@ JS;
             {$this->buildJsBusyIconHide()};
             {$this->buildJsDataLoaderOnLoaded('oModel')}
             {$this->buildJsDataLoaderOnLoadedRestoreSelection('oTable')};
+            {$this->buildJsSelectionValidator('oTable', 'params', 'oModel')}
 JS;
             
-        $onErrorJs = 'delete oTable._exfPendingData; ' . $this->buildJsBusyIconHide();
+        $onErrorJs = 'delete oTable._exfPendingData; ' . $this->buildJsSelectionValidatorRequestReset('oTable') . $this->buildJsBusyIconHide();
         $onOfflineJs = $onErrorJs . $this->buildJsOfflineHint('oTable');
         
         if ($this->hasQuickSearch()) {
@@ -1729,6 +1733,290 @@ JS;
     protected function buildJsDataLoaderOnLoadedRestoreSelection(string $oTableJs) : string
     {
         return '';
+    }
+    
+    /**
+     * Returns TRUE if saved selections must be checked on the server after a refresh caused by an action.
+     * 
+     * This is only the case for multi-select tables with `multi_select_saved_on_navigation`. Their selection
+     * may contain rows, that are not on the current page. After a reload, the client cannot tell, if such
+     * a row is on another page, only hidden by the filters set by the user or cannot be found in the table
+     * anymore at all (deleted or not matching a fixed filter). See buildJsSelectionValidator() for details.
+     * 
+     * The check is skipped if
+     * - the object of the table has no UID attribute or the UID column of the table does not show exactly that attribute
+     * - the data is not loaded via the regular UI5 facade server adapter (e.g. offline or preloaded data)
+     * 
+     * @return bool
+     */
+    protected function isSelectionValidatedOnServer() : bool
+    {
+        $widget = $this->getWidget();
+        if (! ($widget instanceof DataTable)
+            || $widget->getMultiSelect() !== true
+            || $widget->isMultiSelectSavedOnNavigation() !== true
+            || ! $widget->getMetaObject()->hasUidAttribute()
+            || ! $widget->hasUidColumn()
+        ) {
+            return false;
+        }
+        // The UID column must show the UID attribute of the table's object itself. A custom `uid_column_id`
+        // (e.g. a calculated column or an attribute of a related object) cannot be used to filter by UID.
+        $uidCol = $widget->getUidColumn();
+        if ($uidCol === null 
+            || ! $uidCol->isBoundToAttribute() 
+            || $uidCol->getAttributeAlias() !== $widget->getMetaObject()->getUidAttributeAlias()
+        ) {
+            return false;
+        }
+        return $this->getServerAdapter() instanceof UI5FacadeServerAdapter;
+    }
+    
+    /**
+     * Returns JS code, that makes the next load of this table check its saved selection - see buildJsSelectionValidator().
+     * 
+     * Called right before the table is refreshed because of an action effect: only actions can change data in a way,
+     * that makes selected rows impossible to find in the table anymore (deleted or not matching a fixed filter).
+     * 
+     * @return string
+     */
+    public function buildJsSelectionValidatorRequest() : string
+    {
+        if (! $this->isSelectionValidatedOnServer()) {
+            return '';
+        }
+        return "(function(oTable){ if (oTable) { oTable._exfSelectionCheckRequested = true; } })(sap.ui.getCore().byId('{$this->getId()}'));";
+    }
+    
+    /**
+     * Returns JS code, that cancels a pending request for a selection check - e.g. if the refresh after an action failed.
+     * 
+     * Otherwise the next regular load (paging, filter change) would perform the check, although no action
+     * was performed since then.
+     * 
+     * @param string $oTableJs
+     * @return string
+     */
+    protected function buildJsSelectionValidatorRequestReset(string $oTableJs) : string
+    {
+        if (! $this->isSelectionValidatedOnServer()) {
+            return '';
+        }
+        return "delete {$oTableJs}._exfSelectionCheckRequested; ";
+    }
+    
+    /**
+     * Returns TRUE if the user cannot remove the filter in the UI, so rows not matching it can never be found in the table.
+     * 
+     * These are hidden, disabled and readonly filters as well as filters with a value linked to another widget
+     * (e.g. the parent object in a dialog or a master table). Required filters are not fixed: the user cannot
+     * empty them, but can change their value to find other rows.
+     * 
+     * @param Filter $filter
+     * @return bool
+     */
+    protected function isFilterFixedForSelection(Filter $filter) : bool
+    {
+        return $filter->isHidden() === true
+            || $filter->isDisabled() === true
+            || $filter->isReadonly() === true
+            || $filter->getValueWidgetLink() !== null;
+    }
+    
+    /**
+     * Returns JS code, that removes saved selected rows, which cannot be found in this table anymore.
+     * 
+     * The check only runs on the first load after an action refreshed the table - see buildJsSelectionValidatorRequest().
+     * It is not done on regular loads (paging, filter changes), because tables with `multi_select_saved_on_navigation`
+     * are meant to collect rows across multiple searches.
+     * 
+     * All selected UIDs, that are not among the loaded rows, are sent to the server in a separate background read.
+     * It only applies the filters the user cannot remove (see isFilterFixedForSelection()) plus an additional filter
+     * `UID IN (...)` and only reads the UID column. Filters of the lazy loading action and security policies are
+     * applied by the server anyway. Selected rows, that the server does not return, are removed from the selection
+     * model - e.g. because the action deleted them or changed them in a way, that they do not match a fixed filter
+     * anymore. Rows, that only do not match the filters set by the user, remain selected as the user can still find
+     * them by changing the filters.
+     * 
+     * The check is silent: if it fails, the selection remains unchanged.
+     * 
+     * @see isSelectionValidatedOnServer() for conditions
+     * 
+     * @param string $oTableJs
+     * @param string $oParamsJs request parameters of the load, that was just completed
+     * @param string $oModelJs model with the loaded data
+     * @return string
+     */
+    protected function buildJsSelectionValidator(string $oTableJs, string $oParamsJs, string $oModelJs) : string
+    {
+        if (! $this->isSelectionValidatedOnServer()) {
+            return '';
+        }
+        
+        $uidCol = $this->getWidget()->getUidColumn();
+        $uidColNameJs = $this->escapeString($uidCol->getDataColumnName());
+        $uidAliasJs = $this->escapeString($uidCol->getAttributeAlias());
+        $delimiterJs = $this->escapeString($uidCol->getAttribute()->getValueListDelimiter());
+        $comparatorInJs = $this->escapeString(ComparatorDataType::IN);
+        $skipContextParam = ReadData::TASK_PARAM_SKIP_FILTER_CONTEXT;
+        $headersJs = json_encode((object) $this->getAjaxHeaders());
+        $methodJs = $this->escapeString($this->getFacade()->getConfig()->getOption('FACADE.AJAX.READ.METHOD'));
+        $webappJs = $this->escapeString($this->getFacade()->getWebapp()->getRootPage()->getAliasWithNamespace());
+        
+        $fixedFilters = array_values(array_filter($this->getWidget()->getConfiguratorWidget()->getFilters(), function($filter) {
+            return ($filter instanceof Filter) && $this->isFilterFixedForSelection($filter);
+        }));
+        // A disabled configurator is not rendered, so its filters must be read from their UXON values
+        // (unrendered mode) - same as in UI5DataConfigurator::buildJsDataGetter()
+        $configurator = $this->getConfiguratorElement();
+        $fixedFiltersJs = $configurator->buildJsConditionGroupGetter($fixedFilters, $this->getWidget()->getConfiguratorWidget()->isDisabled() === true);
+        if ($fixedFiltersJs === '') {
+            $fixedFiltersJs = 'null';
+        }
+        
+        return <<<JS
+            
+            // Run after buildJsDataLoaderOnLoadedRestoreSelection(), which restores the selection in a
+            // setTimeout(0) too. Timeouts with the same delay run in the order they were scheduled, so the
+            // check always sees the restored selection model.
+            setTimeout(function(oTable, oParams, oModel) {
+                // Race protection: every load gets a new check id - even if it does not perform a check itself,
+                // because it invalidates a check still running for a previous load. Responses of invalidated
+                // checks are discarded, so an outdated result is never applied.
+                const iCheckId = (oTable._exfSelectionCheckId || 0) + 1;
+                oTable._exfSelectionCheckId = iCheckId;
+                // Abort the request of the previous check - its response would be discarded anyway
+                if (oTable._exfSelectionCheckXhr && typeof oTable._exfSelectionCheckXhr.abort === 'function') {
+                    oTable._exfSelectionCheckXhr.abort();
+                }
+                delete oTable._exfSelectionCheckXhr;
+                
+                // Only check after refreshes caused by actions (see buildJsSelectionValidatorRequest()).
+                // Regular loads (paging, filter changes) keep the selection to allow collecting rows
+                // across multiple searches.
+                if (oTable._exfSelectionCheckRequested !== true) {
+                    return;
+                }
+                delete oTable._exfSelectionCheckRequested;
+                
+                const oModelSelected = oTable.getModel('{$this->getModelNameForSelections()}');
+                const sUidCol = {$uidColNameJs};
+                const sUidAlias = {$uidAliasJs};
+                if (! oModelSelected || ! oParams || ! oParams.data) {
+                    return;
+                }
+                // Aggregated rows do not represent single UIDs
+                if (Array.isArray(oParams.data.aggregators) && oParams.data.aggregators.length > 0) {
+                    return;
+                }
+                
+                // Candidates: selected UIDs, that are not among the loaded rows
+                const oLoadedUids = {};
+                (oModel.getProperty('/rows') || []).forEach(function(oRow) {
+                    oLoadedUids[String(oRow[sUidCol])] = true;
+                });
+                const aCandidates = [];
+                (oModelSelected.getProperty('/rows') || []).forEach(function(oRow) {
+                    const mUid = oRow[sUidCol];
+                    if (mUid === undefined || mUid === null || mUid === '' || oLoadedUids[String(mUid)] === true) {
+                        return;
+                    }
+                    if (aCandidates.indexOf(mUid) === -1) {
+                        aCandidates.push(mUid);
+                    }
+                });
+                if (aCandidates.length === 0) {
+                    return;
+                }
+                
+                // Only the filters, the user cannot remove, plus the candidates. Filters set by the user
+                // (visible filters, quick search, advanced search) are ignored on purpose: rows not matching
+                // them can still be found by the user and must remain selected.
+                const oCheckParams = JSON.parse(JSON.stringify(oParams));
+                const oData = oCheckParams.data;
+                const oFixedFilters = {$fixedFiltersJs};
+                const oUidColumn = {attribute_alias: sUidAlias};
+                if (sUidCol !== sUidAlias) {
+                    oUidColumn.name = sUidCol;
+                }
+                oData.columns = [oUidColumn];
+                delete oData.rows;
+                const oUidGroup = {
+                    operator: 'AND',
+                    conditions: [{
+                        expression: sUidAlias,
+                        comparator: {$comparatorInJs},
+                        value: aCandidates.join({$delimiterJs})
+                    }]
+                };
+                oData.filters = {
+                    operator: 'AND',
+                    nested_groups: oFixedFilters ? [oFixedFilters, oUidGroup] : [oUidGroup]
+                };
+                delete oCheckParams.q;
+                oCheckParams.start = 0;
+                oCheckParams.length = aCandidates.length;
+                delete oCheckParams.sort;
+                delete oCheckParams.order;
+                // Prevent the server from saving `UID IN (...)` in the filter context, which would affect
+                // all subsequent reads, updates and prefills of this object.
+                oCheckParams.{$skipContextParam} = 1;
+                oCheckParams.webapp = {$webappJs};
+                
+                const oCheckXhr = $.ajax({
+                    type: {$methodJs},
+                    url: '{$this->getAjaxUrl()}',
+                    headers: {$headersJs},
+                    data: oCheckParams
+                });
+                oTable._exfSelectionCheckXhr = oCheckXhr;
+                // Release the finished request - but only if no newer check replaced it in the meantime
+                oCheckXhr.always(function() {
+                    if (oTable._exfSelectionCheckXhr === oCheckXhr) {
+                        delete oTable._exfSelectionCheckXhr;
+                    }
+                });
+                oCheckXhr.done(function(data) {
+                    var oResponse = data;
+                    // Ignore outdated responses and tables, that were destroyed in the meantime (e.g. closed dialog)
+                    if (oTable.bIsDestroyed === true || oTable._exfSelectionCheckId !== iCheckId) {
+                        return;
+                    }
+                    if (typeof oResponse !== 'object') {
+                        try {
+                            oResponse = JSON.parse(oResponse);
+                        } catch (e) {
+                            return;
+                        }
+                    }
+                    if (! oResponse || oResponse.success === undefined || ! Array.isArray(oResponse.rows)) {
+                        return;
+                    }
+                    const oValidUids = {};
+                    oResponse.rows.forEach(function(oRow) {
+                        oValidUids[String(oRow[sUidCol])] = true;
+                    });
+                    const oRemoveUids = {};
+                    let bRemove = false;
+                    aCandidates.forEach(function(mUid) {
+                        if (oValidUids[String(mUid)] !== true) {
+                            oRemoveUids[String(mUid)] = true;
+                            bRemove = true;
+                        }
+                    });
+                    if (bRemove === false) {
+                        return;
+                    }
+                    const aRowsSelected = (oModelSelected.getProperty('/rows') || []).filter(function(oRow) {
+                        return oRemoveUids[String(oRow[sUidCol])] !== true;
+                    });
+                    oModelSelected.setProperty('/rows', aRowsSelected);
+                    oModelSelected.refresh(true);
+                    {$this->getController()->buildJsEventHandler($this, UI5AbstractElement::EVENT_NAME_CHANGE, false)};
+                });
+                // Failed checks are ignored silently: the selection simply remains unchanged.
+            }, 0, {$oTableJs}, {$oParamsJs}, {$oModelJs});
+JS;
     }
 
               

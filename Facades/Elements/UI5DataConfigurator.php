@@ -205,7 +205,14 @@ JS;
     
     public function registerRefreshListeners(string $oControllerJs) : void
     {
-        $onActionEffectJs = $this->getFacade()->getElement($this->getWidget()->getWidgetConfigured())->buildJsRefresh(true, $oControllerJs);
+        $configuredElement = $this->getFacade()->getElement($this->getWidget()->getWidgetConfigured());
+        $onActionEffectJs = $configuredElement->buildJsRefresh(true, $oControllerJs);
+        // Let multi-select tables check, if their saved selection can still be found in the table after the action
+        // (not deleted and still matching the fixed filters).
+        // Optional capability of data elements - detected via method_exists() like the checks below.
+        if (method_exists($configuredElement, 'buildJsSelectionValidatorRequest')) {
+            $onActionEffectJs = $configuredElement->buildJsSelectionValidatorRequest() . $onActionEffectJs;
+        }
         // If the configured widget is an editable data widget, only react to action effects if
         // no unsaved changes would be lost or the widget is explicitly required to refresh (by button config)!
         $dataElement = $this->getDataElement();
