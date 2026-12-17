@@ -2537,7 +2537,7 @@ JS;
      * 
      * @return string
      */
-    protected function buildJsEditableChangesLostOnRefreshChecker() : string
+    public function buildJsEditableChangesLostOnRefreshChecker() : string
     {
         return "(function(oChanges){ return oChanges !== undefined && ! $.isEmptyObject(oChanges); })({$this->buildJsEditableChangesGetter()})";
     }

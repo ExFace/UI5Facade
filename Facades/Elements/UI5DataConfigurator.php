@@ -207,14 +207,19 @@ JS;
     {
         $onActionEffectJs = $this->getFacade()->getElement($this->getWidget()->getWidgetConfigured())->buildJsRefresh(true, $oControllerJs);
         // If the configured widget is an editable data widget, only react to action effects if
-        // no unsaved changes exist or the widget is explicitly required to refresh (by button config)!
+        // no unsaved changes would be lost or the widget is explicitly required to refresh (by button config)!
         $dataElement = $this->getDataElement();
         $dataWidget = $dataElement->getWidget();
         if ($dataWidget instanceof iCanEditData && $dataWidget->isEditable() && method_exists($dataElement, 'buildJsEditableChangesChecker')) {
+            // Elements keeping their changes on refresh (e.g. spreadsheets merging user data) tell, that nothing is
+            // lost. Optional capability of data elements - detected via method_exists() like in the check above.
+            $changesLostJs = method_exists($dataElement, 'buildJsEditableChangesLostOnRefreshChecker') 
+                ? $dataElement->buildJsEditableChangesLostOnRefreshChecker() 
+                : $dataElement->buildJsEditableChangesChecker();
             $onActionEffectJs = <<<JS
 
                     if (
-                        ! {$dataElement->buildJsEditableChangesChecker()}
+                        ! {$changesLostJs}
                         || ((oParams || {}).refresh_widgets || []).indexOf('{$dataWidget->getId()}') !== -1
                     ) { 
                         {$onActionEffectJs} 
