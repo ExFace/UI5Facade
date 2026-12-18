@@ -751,7 +751,7 @@ JS;
         return <<<JS
                             
                 var fnRequest = function() {
-                    if ({$input_element->buildJsValidator()}) {
+                    if ({$input_element->buildJsValidatorForAction($action)}) {
                         {$this->buildJsRequestDataCheckSize($jsRequestData, $this->getAjaxPostSizeMax())}
                         {$this->buildJsBusyIconShow()}
                         var oResultModel = new sap.ui.model.json.JSONModel();
@@ -761,7 +761,7 @@ JS;
     					}
                         {$this->getServerAdapter()->buildJsServerRequest($action, 'oResultModel', 'params', $onModelLoadedJs, $onErrorJs)}
     				} else {
-    					{$input_element->buildJsValidationError()}
+    					{$input_element->buildJsValidationErrorOnTrigger($action)}
     				}
                 };
                 {$customScript}
