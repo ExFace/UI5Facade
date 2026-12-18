@@ -10,6 +10,7 @@ class UI5DataImporter extends UI5AbstractElement
     use UI5HelpButtonTrait;
     
     /**
+     * Makes the complete importer Panel discoverable by widget type, including its toolbar.
      *
      * {@inheritDoc}
      * @see \exface\UI5Facade\Facades\Elements\UI5AbstractElement::buildJsConstructor()
@@ -43,7 +44,9 @@ JS;
             $this->addNewRowsButton($this->getWidget()->getToolbarMain()->getButtonGroup(0), 0);
         }
                             
-        return $this->buildJsPanelWrapper($table, $oControllerJs) . ".addStyleClass('sapUiNoContentPadding exf-panel-no-border')";
+        return $this->buildJsPanelWrapper($table, $oControllerJs)
+            . ".addStyleClass('sapUiNoContentPadding exf-panel-no-border')"
+            . $this->buildJsAddCssWidgetClasses();
     }
     
     /**

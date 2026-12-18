@@ -144,6 +144,7 @@
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.TITLE": "Tabelleneinstellungen",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.FILTERS": "Filter",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.COLUMNS": "Spalten",
+	"WIDGET.DATATABLE.SETTINGS_DIALOG.COLUMN_DESCRIPTION": "Beschreibung",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.SORTING": "Sortierung",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.ADVANCED_SEARCH": "Erweiterte Suche",
 
@@ -169,6 +170,8 @@
 	"WIDGET.INPUTPASSWORD.CONFIRM": "Passwort bestätigen",
 	"WIDGET.INPUTPASSWORD.DONT_MATCH": "Passwörter stimmen nicht überein",
 	
+	"WIDGET.INPUTCOMBOTABLE.FILTERED_HINT": "Ergebnisse sind gefiltert.",
+	"WIDGET.INPUTCOMBOTABLE.FILTERED_EDITABLE_HINT": "Ergebnisse sind gefiltert. Verfügbare Filter können im Suchdialog angezeigt oder geändert werden.",
 	"WIDGET.INPUTCOMPBOTABLE.ERROR_INVALID_KEY": "ist kein valider Wert! Bitte einen existierenden Wert aus der Liste wählen!",
 	"WIDGET.INPUTCOMPBOTABLE.ERROR_KEYS_VALUES_MISMATCH": "enthält einen oder mehrere unbekannte Werte: bitte nur existierende Wert aus der Liste wählen!",
 	

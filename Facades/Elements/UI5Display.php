@@ -1,6 +1,10 @@
 <?php
 namespace exface\UI5Facade\Facades\Elements;
 
+use exface\Core\Factories\WidgetLinkFactory;
+
+use exface\Core\Interfaces\Widgets\WidgetLinkCoordinateInterface;
+
 use exface\Core\Facades\AbstractAjaxFacade\Formatters\JsBooleanFormatter;
 use exface\UI5Facade\Facades\Interfaces\UI5BindingFormatterInterface;
 use exface\Core\DataTypes\BooleanDataType;
@@ -321,8 +325,10 @@ JS;
      * {@inheritDoc}
      * @see \exface\UI5Facade\Facades\Elements\UI5AbstractElement::buildJsValueGetter()
      */
-    public function buildJsValueGetter()
+    public function buildJsValueGetter(string|WidgetLinkCoordinateInterface|null $coord = null) : string
     {
+        $coord = WidgetLinkFactory::createCoordinateFromAnything($coord);
+        $this->validateValueGetterCoordinate($coord);
         if ($this->isIcon()) {
             if ($this->getWidget()->isInTable() === true) {
                 $iconYes = self::ICON_YES_TABLE;
@@ -336,7 +342,7 @@ JS;
 JS;
         }
         // always return the normalized value, therefor we have to parse it
-        $rawValueGetter = parent::buildJsValueGetter();
+        $rawValueGetter = parent::buildJsValueGetter($coord);
         return $this->getFacade()->getDataTypeFormatter($this->getWidget()->getValueDataType())->buildJsFormatParser($rawValueGetter);
     }
         
@@ -381,28 +387,29 @@ JS;
         }
         
         if (! $this->isValueBoundToModel()) {
-            $value = ''; // TODO
-        } else {
-            $semColsJs = json_encode($this->getColorSemanticMap());
-            $bindingOptions = <<<JS
-                formatter: function(value){
-                    var sColor = {$this->buildJsScaleResolver('value', $widget->getColorScale(), $widget->isColorScaleRangeBased())};
-                    var sValueColor;
-                    var oCtrl = this;
-                    if (sColor.startsWith('~')) {
-                        var oColorScale = {$semColsJs};
-                        {$this->buildJsColorCssSetter('oCtrl', 'null')}
-                        return oColorScale[sColor];
-                    } else if (sColor) {
-                        {$this->buildJsColorCssSetter('oCtrl', 'sColor')}
-                    }
-                    return {$this->buildJsColorValueNoColor()};
-                }
-                
-JS;
-            $value = $this->buildJsValueBinding($bindingOptions);
+            return ''; // TODO
         }
-        return $value;
+
+        return $this->buildJsValueBinding('formatter: ' . $this->buildJsColorScaleFormatter($widget->getColorScale(), $widget->isColorScaleRangeBased()));
+    }
+
+    protected function buildJsColorScaleFormatter(array $scale, bool $isRangeScale) : string
+    {
+        $semColsJs = json_encode($this->getColorSemanticMap());
+        return <<<JS
+            function(value){
+                var sColor = {$this->buildJsScaleResolver('value', $scale, $isRangeScale)};
+                var oCtrl = this;
+                if (sColor.startsWith('~')) {
+                    var oColorScale = {$semColsJs};
+                    {$this->buildJsColorCssSetter('oCtrl', 'null')}
+                    return oColorScale[sColor];
+                } else if (sColor) {
+                    {$this->buildJsColorCssSetter('oCtrl', 'sColor')}
+                }
+                return {$this->buildJsColorValueNoColor()};
+            }
+JS;
     }
     
     /**

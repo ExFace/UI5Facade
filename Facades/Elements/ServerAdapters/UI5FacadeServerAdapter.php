@@ -46,7 +46,7 @@ class UI5FacadeServerAdapter implements UI5ServerAdapterInterface
      * {@inheritDoc}
      * @see \exface\UI5Facade\Facades\Interfaces\UI5ServerAdapterInterface::buildJsServerRequest()
      */
-    public function buildJsServerRequest(ActionInterface $action, string $oModelJs, string $oParamsJs, string $onModelLoadedJs, string $onErrorJs = '', string $onOfflineJs = '') : string
+    public function buildJsServerRequest(ActionInterface $action, string $oModelJs, string $oParamsJs, string $onModelLoadedJs, string $onErrorJs = '', string $onOfflineJs = '', string $fnUploadProgressJs = '') : string
     {
         switch (true) {
             case $action instanceof ReadPrefill:
@@ -54,7 +54,7 @@ class UI5FacadeServerAdapter implements UI5ServerAdapterInterface
             case $action instanceof ReadData:
                 return $this->buildJsDataLoader($oModelJs, $oParamsJs, $onModelLoadedJs, $onErrorJs, $onOfflineJs);
             default:
-                return $this->buildJsClickCallServerAction($action, $oModelJs, $oParamsJs, $onModelLoadedJs, $onErrorJs, $onOfflineJs);
+                return $this->buildJsClickCallServerAction($action, $oModelJs, $oParamsJs, $onModelLoadedJs, $onErrorJs, $onOfflineJs, $fnUploadProgressJs);
         }
     }
     
@@ -171,9 +171,19 @@ JS;
         return $effectsJs;
     }
     
-    protected function buildJsClickCallServerAction(ActionInterface $action, string $oModelJs, string $oParamsJs, string $onModelLoadedJs, string $onErrorJs = '', string $onOfflineJs = '') : string
+    /**
+     * Builds the action request, optionally reporting progress on its online XHR.
+     */
+    protected function buildJsClickCallServerAction(ActionInterface $action, string $oModelJs, string $oParamsJs, string $onModelLoadedJs, string $onErrorJs = '', string $onOfflineJs = '', string $fnUploadProgressJs = '') : string
     {
         $headers = ! empty($this->getElement()->getAjaxHeaders()) ? 'headers: ' . json_encode($this->getElement()->getAjaxHeaders()) . ',' : '';
+        $xhrJs = $fnUploadProgressJs === '' ? '' : <<<JS
+                                    xhr: function() {
+                                        const oXhr = $.ajaxSettings.xhr();
+                                        oXhr.upload?.addEventListener('progress', {$fnUploadProgressJs});
+                                        return oXhr;
+                                    },
+JS;
         $method = $this->getElement()->getFacade()->getConfig()->getOption('FACADE.AJAX.DEFAULT.METHOD');
         $controller = $this->getElement()->getController();
         
@@ -248,6 +258,7 @@ JS;
     								type: '{$method}',
     								url: '{$this->getElement()->getAjaxUrl()}',
                                     {$headers}
+                                    {$xhrJs}
     								data: $oParamsJs,
     								success: function(data, textStatus, jqXHR) {
                                         if (typeof data === 'object') {

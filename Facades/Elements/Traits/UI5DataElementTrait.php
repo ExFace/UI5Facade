@@ -1,6 +1,11 @@
 <?php
 namespace exface\UI5Facade\Facades\Elements\Traits;
 
+use exface\Core\Factories\WidgetLinkFactory;
+use exface\Core\Facades\AbstractAjaxFacade\Elements\JsDataValueTrait;
+use exface\Core\Interfaces\Widgets\WidgetLinkCoordinateInterface;
+use exface\Core\Exceptions\Widgets\WidgetCoordinateUnresolvableError;
+
 use exface\Core\DataTypes\AutoloadStrategyDataType;
 use exface\Core\DataTypes\StringDataType;
 use exface\Core\DataTypes\TextDataType;
@@ -11,6 +16,7 @@ use exface\Core\Interfaces\Widgets\iCanEditData;
 use exface\Core\Interfaces\Widgets\iHaveSidebar;
 use exface\Core\Interfaces\Widgets\iSupportMultiSelect;
 use exface\Core\Widgets\Data;
+use exface\Core\Widgets\Filter;
 use exface\Core\Widgets\DataColumn;
 use exface\Core\Widgets\DataTable;
 use exface\Core\Widgets\DataTableConfigurator;
@@ -35,6 +41,8 @@ use exface\Core\Exceptions\Facades\FacadeLogicError;
 use exface\Core\Exceptions\Widgets\WidgetConfigurationError;
 use exface\Core\Interfaces\Actions\ActionInterface;
 use exface\Core\Interfaces\Actions\iReadData;
+use exface\Core\Actions\ReadData;
+use exface\Core\DataTypes\ComparatorDataType;
 use exface\UI5Facade\Facades\Elements\ServerAdapters\UI5FacadeServerAdapter;
 use exface\UI5Facade\Facades\Elements\ServerAdapters\OfflineServerAdapter;
 use exface\Core\Facades\AbstractAjaxFacade\Interfaces\AjaxFacadeElementInterface;
@@ -117,6 +125,8 @@ use exface\Core\Widgets\Popup;
  * @method UI5Facade getFacade()
  */
 trait UI5DataElementTrait {
+    use JsDataValueTrait;
+
     
     use UI5HelpButtonTrait;
     use UI5TourGuideTrait;
@@ -328,8 +338,6 @@ JS;
                 $js = $sidebarEl->buildJsConstructorForDynamicSideContent($js, $oControllerJs);
             }
         }
-        
-        $controller->addOnInitScript($this->buildJsWindowTourContent());
         
         return $js;
     }
@@ -606,8 +614,8 @@ JS;
                     
 JS;
 
-        // button to open the configrator
-        $openConfiguratorBtnJs = <<<JS
+        // button to open the configrator - not available if the configurator is hidden
+        $openConfiguratorBtnJs = $this->isConfiguratorHidden() ? '' : <<<JS
                     new sap.m.Button({
                         tooltip: "{$translator->translate('WIDGET.DATACONFIGURATOR.SETUPS_TAB_ALL')}",
                         icon: "sap-icon://action-settings",
@@ -1048,6 +1056,10 @@ JS;
         if (! $this->hasConfigurator()) {
             return '';
         }
+        // No button if configurator is hidden - it still works in the background
+        if ($this->isConfiguratorHidden()) {
+            return '';
+        }
         // No button if configurator is shared
         if ($this->getWidget()->isConfiguratorLinked()) {
             return '';
@@ -1332,8 +1344,7 @@ JS;
                 $translator = $this->getWidget()->getWorkbench()->getCoreApp()->getTranslator();
                 $preventDataLoad = <<<JS
                     
-                    var oChanges = {$this->buildJsEditableChangesGetter()};
-                    if (oChanges !== undefined && ! $.isEmptyObject(oChanges)) {
+                    if ({$this->buildJsEditableChangesLostOnRefreshChecker()}) {
                         var oComponent = this.getOwnerComponent();
                         var oDialog = oComponent.showDialog('{$translator->translate('WIDGET.DATA.DISCARD_INPUT')}', '{$translator->translate('WIDGET.DATA.DISCARD_INPUT.TEXT')}', 'Warning');
                         var oResetButton = new sap.m.Button({
@@ -1587,9 +1598,10 @@ JS;
             {$this->buildJsBusyIconHide()};
             {$this->buildJsDataLoaderOnLoaded('oModel')}
             {$this->buildJsDataLoaderOnLoadedRestoreSelection('oTable')};
+            {$this->buildJsSelectionValidator('oTable', 'params', 'oModel')}
 JS;
             
-        $onErrorJs = 'delete oTable._exfPendingData; ' . $this->buildJsBusyIconHide();
+        $onErrorJs = 'delete oTable._exfPendingData; ' . $this->buildJsSelectionValidatorRequestReset('oTable') . $this->buildJsBusyIconHide();
         $onOfflineJs = $onErrorJs . $this->buildJsOfflineHint('oTable');
         
         if ($this->hasQuickSearch()) {
@@ -1722,6 +1734,290 @@ JS;
     {
         return '';
     }
+    
+    /**
+     * Returns TRUE if saved selections must be checked on the server after a refresh caused by an action.
+     * 
+     * This is only the case for multi-select tables with `multi_select_saved_on_navigation`. Their selection
+     * may contain rows, that are not on the current page. After a reload, the client cannot tell, if such
+     * a row is on another page, only hidden by the filters set by the user or cannot be found in the table
+     * anymore at all (deleted or not matching a fixed filter). See buildJsSelectionValidator() for details.
+     * 
+     * The check is skipped if
+     * - the object of the table has no UID attribute or the UID column of the table does not show exactly that attribute
+     * - the data is not loaded via the regular UI5 facade server adapter (e.g. offline or preloaded data)
+     * 
+     * @return bool
+     */
+    protected function isSelectionValidatedOnServer() : bool
+    {
+        $widget = $this->getWidget();
+        if (! ($widget instanceof DataTable)
+            || $widget->getMultiSelect() !== true
+            || $widget->isMultiSelectSavedOnNavigation() !== true
+            || ! $widget->getMetaObject()->hasUidAttribute()
+            || ! $widget->hasUidColumn()
+        ) {
+            return false;
+        }
+        // The UID column must show the UID attribute of the table's object itself. A custom `uid_column_id`
+        // (e.g. a calculated column or an attribute of a related object) cannot be used to filter by UID.
+        $uidCol = $widget->getUidColumn();
+        if ($uidCol === null 
+            || ! $uidCol->isBoundToAttribute() 
+            || $uidCol->getAttributeAlias() !== $widget->getMetaObject()->getUidAttributeAlias()
+        ) {
+            return false;
+        }
+        return $this->getServerAdapter() instanceof UI5FacadeServerAdapter;
+    }
+    
+    /**
+     * Returns JS code, that makes the next load of this table check its saved selection - see buildJsSelectionValidator().
+     * 
+     * Called right before the table is refreshed because of an action effect: only actions can change data in a way,
+     * that makes selected rows impossible to find in the table anymore (deleted or not matching a fixed filter).
+     * 
+     * @return string
+     */
+    public function buildJsSelectionValidatorRequest() : string
+    {
+        if (! $this->isSelectionValidatedOnServer()) {
+            return '';
+        }
+        return "(function(oTable){ if (oTable) { oTable._exfSelectionCheckRequested = true; } })(sap.ui.getCore().byId('{$this->getId()}'));";
+    }
+    
+    /**
+     * Returns JS code, that cancels a pending request for a selection check - e.g. if the refresh after an action failed.
+     * 
+     * Otherwise the next regular load (paging, filter change) would perform the check, although no action
+     * was performed since then.
+     * 
+     * @param string $oTableJs
+     * @return string
+     */
+    protected function buildJsSelectionValidatorRequestReset(string $oTableJs) : string
+    {
+        if (! $this->isSelectionValidatedOnServer()) {
+            return '';
+        }
+        return "delete {$oTableJs}._exfSelectionCheckRequested; ";
+    }
+    
+    /**
+     * Returns TRUE if the user cannot remove the filter in the UI, so rows not matching it can never be found in the table.
+     * 
+     * These are hidden, disabled and readonly filters as well as filters with a value linked to another widget
+     * (e.g. the parent object in a dialog or a master table). Required filters are not fixed: the user cannot
+     * empty them, but can change their value to find other rows.
+     * 
+     * @param Filter $filter
+     * @return bool
+     */
+    protected function isFilterFixedForSelection(Filter $filter) : bool
+    {
+        return $filter->isHidden() === true
+            || $filter->isDisabled() === true
+            || $filter->isReadonly() === true
+            || $filter->getValueWidgetLink() !== null;
+    }
+    
+    /**
+     * Returns JS code, that removes saved selected rows, which cannot be found in this table anymore.
+     * 
+     * The check only runs on the first load after an action refreshed the table - see buildJsSelectionValidatorRequest().
+     * It is not done on regular loads (paging, filter changes), because tables with `multi_select_saved_on_navigation`
+     * are meant to collect rows across multiple searches.
+     * 
+     * All selected UIDs, that are not among the loaded rows, are sent to the server in a separate background read.
+     * It only applies the filters the user cannot remove (see isFilterFixedForSelection()) plus an additional filter
+     * `UID IN (...)` and only reads the UID column. Filters of the lazy loading action and security policies are
+     * applied by the server anyway. Selected rows, that the server does not return, are removed from the selection
+     * model - e.g. because the action deleted them or changed them in a way, that they do not match a fixed filter
+     * anymore. Rows, that only do not match the filters set by the user, remain selected as the user can still find
+     * them by changing the filters.
+     * 
+     * The check is silent: if it fails, the selection remains unchanged.
+     * 
+     * @see isSelectionValidatedOnServer() for conditions
+     * 
+     * @param string $oTableJs
+     * @param string $oParamsJs request parameters of the load, that was just completed
+     * @param string $oModelJs model with the loaded data
+     * @return string
+     */
+    protected function buildJsSelectionValidator(string $oTableJs, string $oParamsJs, string $oModelJs) : string
+    {
+        if (! $this->isSelectionValidatedOnServer()) {
+            return '';
+        }
+        
+        $uidCol = $this->getWidget()->getUidColumn();
+        $uidColNameJs = $this->escapeString($uidCol->getDataColumnName());
+        $uidAliasJs = $this->escapeString($uidCol->getAttributeAlias());
+        $delimiterJs = $this->escapeString($uidCol->getAttribute()->getValueListDelimiter());
+        $comparatorInJs = $this->escapeString(ComparatorDataType::IN);
+        $skipContextParam = ReadData::TASK_PARAM_SKIP_FILTER_CONTEXT;
+        $headersJs = json_encode((object) $this->getAjaxHeaders());
+        $methodJs = $this->escapeString($this->getFacade()->getConfig()->getOption('FACADE.AJAX.READ.METHOD'));
+        $webappJs = $this->escapeString($this->getFacade()->getWebapp()->getRootPage()->getAliasWithNamespace());
+        
+        $fixedFilters = array_values(array_filter($this->getWidget()->getConfiguratorWidget()->getFilters(), function($filter) {
+            return ($filter instanceof Filter) && $this->isFilterFixedForSelection($filter);
+        }));
+        // A disabled configurator is not rendered, so its filters must be read from their UXON values
+        // (unrendered mode) - same as in UI5DataConfigurator::buildJsDataGetter()
+        $configurator = $this->getConfiguratorElement();
+        $fixedFiltersJs = $configurator->buildJsConditionGroupGetter($fixedFilters, $this->getWidget()->getConfiguratorWidget()->isDisabled() === true);
+        if ($fixedFiltersJs === '') {
+            $fixedFiltersJs = 'null';
+        }
+        
+        return <<<JS
+            
+            // Run after buildJsDataLoaderOnLoadedRestoreSelection(), which restores the selection in a
+            // setTimeout(0) too. Timeouts with the same delay run in the order they were scheduled, so the
+            // check always sees the restored selection model.
+            setTimeout(function(oTable, oParams, oModel) {
+                // Race protection: every load gets a new check id - even if it does not perform a check itself,
+                // because it invalidates a check still running for a previous load. Responses of invalidated
+                // checks are discarded, so an outdated result is never applied.
+                const iCheckId = (oTable._exfSelectionCheckId || 0) + 1;
+                oTable._exfSelectionCheckId = iCheckId;
+                // Abort the request of the previous check - its response would be discarded anyway
+                if (oTable._exfSelectionCheckXhr && typeof oTable._exfSelectionCheckXhr.abort === 'function') {
+                    oTable._exfSelectionCheckXhr.abort();
+                }
+                delete oTable._exfSelectionCheckXhr;
+                
+                // Only check after refreshes caused by actions (see buildJsSelectionValidatorRequest()).
+                // Regular loads (paging, filter changes) keep the selection to allow collecting rows
+                // across multiple searches.
+                if (oTable._exfSelectionCheckRequested !== true) {
+                    return;
+                }
+                delete oTable._exfSelectionCheckRequested;
+                
+                const oModelSelected = oTable.getModel('{$this->getModelNameForSelections()}');
+                const sUidCol = {$uidColNameJs};
+                const sUidAlias = {$uidAliasJs};
+                if (! oModelSelected || ! oParams || ! oParams.data) {
+                    return;
+                }
+                // Aggregated rows do not represent single UIDs
+                if (Array.isArray(oParams.data.aggregators) && oParams.data.aggregators.length > 0) {
+                    return;
+                }
+                
+                // Candidates: selected UIDs, that are not among the loaded rows
+                const oLoadedUids = {};
+                (oModel.getProperty('/rows') || []).forEach(function(oRow) {
+                    oLoadedUids[String(oRow[sUidCol])] = true;
+                });
+                const aCandidates = [];
+                (oModelSelected.getProperty('/rows') || []).forEach(function(oRow) {
+                    const mUid = oRow[sUidCol];
+                    if (mUid === undefined || mUid === null || mUid === '' || oLoadedUids[String(mUid)] === true) {
+                        return;
+                    }
+                    if (aCandidates.indexOf(mUid) === -1) {
+                        aCandidates.push(mUid);
+                    }
+                });
+                if (aCandidates.length === 0) {
+                    return;
+                }
+                
+                // Only the filters, the user cannot remove, plus the candidates. Filters set by the user
+                // (visible filters, quick search, advanced search) are ignored on purpose: rows not matching
+                // them can still be found by the user and must remain selected.
+                const oCheckParams = JSON.parse(JSON.stringify(oParams));
+                const oData = oCheckParams.data;
+                const oFixedFilters = {$fixedFiltersJs};
+                const oUidColumn = {attribute_alias: sUidAlias};
+                if (sUidCol !== sUidAlias) {
+                    oUidColumn.name = sUidCol;
+                }
+                oData.columns = [oUidColumn];
+                delete oData.rows;
+                const oUidGroup = {
+                    operator: 'AND',
+                    conditions: [{
+                        expression: sUidAlias,
+                        comparator: {$comparatorInJs},
+                        value: aCandidates.join({$delimiterJs})
+                    }]
+                };
+                oData.filters = {
+                    operator: 'AND',
+                    nested_groups: oFixedFilters ? [oFixedFilters, oUidGroup] : [oUidGroup]
+                };
+                delete oCheckParams.q;
+                oCheckParams.start = 0;
+                oCheckParams.length = aCandidates.length;
+                delete oCheckParams.sort;
+                delete oCheckParams.order;
+                // Prevent the server from saving `UID IN (...)` in the filter context, which would affect
+                // all subsequent reads, updates and prefills of this object.
+                oCheckParams.{$skipContextParam} = 1;
+                oCheckParams.webapp = {$webappJs};
+                
+                const oCheckXhr = $.ajax({
+                    type: {$methodJs},
+                    url: '{$this->getAjaxUrl()}',
+                    headers: {$headersJs},
+                    data: oCheckParams
+                });
+                oTable._exfSelectionCheckXhr = oCheckXhr;
+                // Release the finished request - but only if no newer check replaced it in the meantime
+                oCheckXhr.always(function() {
+                    if (oTable._exfSelectionCheckXhr === oCheckXhr) {
+                        delete oTable._exfSelectionCheckXhr;
+                    }
+                });
+                oCheckXhr.done(function(data) {
+                    var oResponse = data;
+                    // Ignore outdated responses and tables, that were destroyed in the meantime (e.g. closed dialog)
+                    if (oTable.bIsDestroyed === true || oTable._exfSelectionCheckId !== iCheckId) {
+                        return;
+                    }
+                    if (typeof oResponse !== 'object') {
+                        try {
+                            oResponse = JSON.parse(oResponse);
+                        } catch (e) {
+                            return;
+                        }
+                    }
+                    if (! oResponse || oResponse.success === undefined || ! Array.isArray(oResponse.rows)) {
+                        return;
+                    }
+                    const oValidUids = {};
+                    oResponse.rows.forEach(function(oRow) {
+                        oValidUids[String(oRow[sUidCol])] = true;
+                    });
+                    const oRemoveUids = {};
+                    let bRemove = false;
+                    aCandidates.forEach(function(mUid) {
+                        if (oValidUids[String(mUid)] !== true) {
+                            oRemoveUids[String(mUid)] = true;
+                            bRemove = true;
+                        }
+                    });
+                    if (bRemove === false) {
+                        return;
+                    }
+                    const aRowsSelected = (oModelSelected.getProperty('/rows') || []).filter(function(oRow) {
+                        return oRemoveUids[String(oRow[sUidCol])] !== true;
+                    });
+                    oModelSelected.setProperty('/rows', aRowsSelected);
+                    oModelSelected.refresh(true);
+                    {$this->getController()->buildJsEventHandler($this, UI5AbstractElement::EVENT_NAME_CHANGE, false)};
+                });
+                // Failed checks are ignored silently: the selection simply remains unchanged.
+            }, 0, {$oTableJs}, {$oParamsJs}, {$oModelJs});
+JS;
+    }
 
               
     /**
@@ -1848,7 +2144,7 @@ JS;
     protected function buildJsDataLoaderOnLoadedHandleWidgetLinks(string $oModelJs) : string
     {
         $addLocalValuesJs = '';
-        $linkedEls = [];
+        $linkedLinks = [];
         foreach ($this->getDataWidget()->getColumns() as $col) {
             $cellWidget = $col->getCellWidget();
             if ($cellWidget->hasValue() === false) {
@@ -1858,10 +2154,10 @@ JS;
             if ($valueExpr->isReference() === true) {
                 $link = $valueExpr->getWidgetLink($cellWidget);
                 $linkedEl = $this->getFacade()->getElement($link->getTargetWidget());
-                $linkedEls[] = $linkedEl;
+                $linkedLinks[] = $link;
                 $addLocalValuesJs .= <<<JS
                 
-                                oRow["{$col->getDataColumnName()}"] = {$linkedEl->buildJsValueGetter($link->getTargetColumnId())};
+                                oRow["{$col->getDataColumnName()}"] = {$linkedEl->buildJsValueGetter($link->getTargetCoordinate())};
 JS;
             } elseif ($valueExpr->isConstant()) {
                 if ($valueExpr->isString()) {
@@ -1889,8 +2185,8 @@ JS;
                             var $oModelJs = sap.ui.getCore().byId("{$this->getId()}").getModel();
                             {$addLocalValuesJs}
 JS;
-            foreach ($linkedEls as $linkedEl) {
-                $linkedEl->addOnChangeScript($addLocalValuesOnChange);
+            foreach ($linkedLinks as $link) {
+                $this->addOnWidgetLinkChangeScript($link, $addLocalValuesOnChange);
             }
         }
         return $addLocalValuesJs;
@@ -1910,6 +2206,25 @@ JS;
         return $this->getConfiguratorElement();
     }
     
+    /**
+     * {@inheritDoc}
+     *
+     * Return the outermost rendered container of the data widget: the dynamic-page
+     * wrapper (including filters), otherwise the panel, or finally the inner control.
+     * The inner control alone may have zero height and does not necessarily
+     * represent the visible bounds of the complete widget.
+     * Resolve the container in the browser when the expression is evaluated,
+     * since the wrappers may not exist before rendering.
+     *
+     * @see \exface\Core\Facades\AbstractAjaxFacade\Elements\AbstractJqueryElement::buildJsDomElementGetter()
+     */
+    public function buildJsDomElementGetter() : string
+    {
+        return '(document.getElementById(' . $this->escapeString($this->getIdOfDynamicPage()) . ')'
+            . ' || document.getElementById(' . $this->escapeString($this->getId() . '_panel') . ')'
+            . ' || ' . parent::buildJsDomElementGetter() . ')';
+    }
+
     protected function getIdOfDynamicPage() : string
     {
         return $this->getId() . "_DynamicPageWrapper";
@@ -2423,6 +2738,12 @@ JS;
         return json_encode($editabelColNames);
     }
     
+    /**
+     * Records edits and updates live scoped references without requiring a selection change.
+     *
+     * @param string $changedDataJs
+     * @return string
+     */
     protected function buildJsEditableChangesWatcherUpdateMethod(string $changedDataJs) : string
     {
         if ($this->getWidget()->hasUidColumn() === false) {
@@ -2476,6 +2797,7 @@ JS;
             });
 
             oChangesModel.setProperty('/changes', oChanges);
+            {$this->getController()->buildJsEventHandler($this, 'coordinateEdit', false)}
 
 JS;
     }
@@ -2495,6 +2817,19 @@ JS;
         return $this->buildJsEditableChangesModelGetter($oTableJs) . ".setData({changes: {}, watching: false});";
     }
     
+    /**
+     * Returns a JS expression resolving to TRUE if a refresh would discard unsaved changes.
+     * 
+     * The data loader asks the user to confirm discarding the changes in this case. Override this
+     * method in elements, that do not track their changes in the UI5 changes model.
+     * 
+     * @return string
+     */
+    public function buildJsEditableChangesLostOnRefreshChecker() : string
+    {
+        return "(function(oChanges){ return oChanges !== undefined && ! $.isEmptyObject(oChanges); })({$this->buildJsEditableChangesGetter()})";
+    }
+    
     protected function buildJsEditableChangesGetter(string $oTableJs = null) : string
     {
         return $this->buildJsEditableChangesModelGetter($oTableJs) . "?.getProperty('/changes')";
@@ -2509,6 +2844,49 @@ JS;
     public function buildJsEditableChangesChecker(string $oTableJs = null) : string
     {
         return "(Object.keys({$this->buildJsEditableChangesModelGetter($oTableJs)}.getProperty('/changes')).length > 0)";
+    }
+    
+    /**
+     * Returns JS that marks the value of a cell as saved: removes it from the unsaved changes and makes it the new baseline.
+     * 
+     * Use this once the new value is known to be persisted by other means (e.g. by a button triggered
+     * from the cell). Otherwise, the value would still be treated as unsaved change and, thus, would 
+     * e.g. require confirmation when refreshing the table.
+     * 
+     * @param string $uidJs JS expression yielding the UID of the row
+     * @param string $colNameJs JS expression yielding the data column name of the cell
+     * @param string $valueJs JS expression yielding the saved value
+     * @return string
+     */
+    public function buildJsEditableChangesCommitCell(string $uidJs, string $colNameJs, string $valueJs) : string
+    {
+        $widget = $this->getWidget();
+        if (! ($widget instanceof iCanEditData) || ! $widget->isEditable() || $widget->hasUidColumn() === false) {
+            return '';
+        }
+        $uidColName = $widget->getUidColumn()->getDataColumnName();
+        
+        return <<<JS
+
+            (function(oTable, sUid, sCol, mVal){
+                var oChangesModel = oTable.getModel('{$this->getModelNameForChanges()}');
+                var oChanges = oChangesModel.getProperty('/changes');
+                var oDataLastLoaded = oTable.getModel('{$this->getModelNameForDataLastLoaded()}').getData();
+                var oRowLast = ((oDataLastLoaded || {}).rows || []).find(function(oRow){
+                    return oRow['{$uidColName}'] === sUid;
+                });
+                if (oRowLast) {
+                    oRowLast[sCol] = mVal;
+                }
+                if (oChanges[sUid]) {
+                    delete oChanges[sUid][sCol];
+                    if (Object.keys(oChanges[sUid]).length === 0) {
+                        delete oChanges[sUid];
+                    }
+                    oChangesModel.setProperty('/changes', oChanges);
+                }
+            })(sap.ui.getCore().byId('{$this->getId()}'), {$uidJs}, {$colNameJs}, {$valueJs});
+JS;
     }
     
     protected function buildJsEditableChangesModelGetter(string $oTableJs = null) : string
@@ -3053,7 +3431,7 @@ JS;
                                 }
 JS;
         }
-        $rowsSelectedJs = $this->buildJsGetRowsSelected("sap.ui.getCore().byId('{$this->getId()}')");
+        $rowsSelectedJs = $this->buildJsGetRowsSelected("sap.ui.getCore().byId('{$this->getId()}')", false);
         
         return <<<JS
 
@@ -3200,6 +3578,19 @@ JS;
         $this->getController()->addOnEventScript($this, UI5AbstractElement::EVENT_NAME_REFRESH, $js);
         return $this;
     }
+
+    /**
+     * Registers coordinate-bound updates on edits without invoking unrelated refresh handlers.
+     *
+     * {@inheritDoc}
+     * @see \exface\Core\Facades\AbstractAjaxFacade\Elements\AbstractJqueryElement::addOnChangeAtCoordinateScript()
+     */
+    public function addOnChangeAtCoordinateScript(string $scriptJs, ?WidgetLinkCoordinateInterface $coord)
+    {
+        parent::addOnChangeAtCoordinateScript($scriptJs, $coord);
+        $this->getController()->addOnEventScript($this, 'coordinateEdit', $scriptJs);
+        return $this;
+    }
     
     /**
      *
@@ -3224,56 +3615,98 @@ JS;
     /**
      *
      * {@inheritDoc}
-     * @see \exface\UI5Facade\Facades\Elements\UI5AbstractElement::buildJsValueGetter()
+     * @see \exface\Core\Facades\AbstractAjaxFacade\Elements\AbstractJqueryElement::validateValueGetterCoordinate()
      */
-    public function buildJsValueGetter($dataColumnName = null, $rowNr = null)
+    protected function validateValueGetterCoordinate(WidgetLinkCoordinateInterface $coord) : void
     {
+        $column = $coord->getColumnCoordinate();
+        if ($column !== null && mb_strtolower($column) === Data::COORDINATE_ROWCOUNT) {
+            if ($coord->getRowCoordinate() !== null || $coord->hasAggregator()) {
+                throw new WidgetCoordinateUnresolvableError($this->getWidget(), $coord, 'Row scopes and aggregators are not supported for ~rowcount in UI5 facades!');
+            }
+            return;
+        }
+        if ($coord->isTargetingRowNumber() && $coord->hasAggregator()) {
+            throw new WidgetCoordinateUnresolvableError($this->getWidget(), $coord, 'Aggregators are not supported for numbered rows in UI5 facades!');
+        }
+        if ($coord->getRowCoordinate() !== null
+            && ! $coord->isTargetingRowNumber()
+            && $coord->isTargetingLoadedRows() !== true
+            && $coord->isTargetingSelection() !== true) {
+            throw new WidgetCoordinateUnresolvableError($this->getWidget(), $coord, 'Data row reference "' . $coord->getRowCoordinate() . '" not supported in UI5 facades!');
+        }
+        $this->validateDataValueGetterCoordinate($coord);
+    }
+
+    /**
+     * {@inheritDoc}
+     * @see UI5AbstractElement::buildJsValueGetter()
+     */
+    public function buildJsValueGetter(string|WidgetLinkCoordinateInterface|null $coord = null) : string
+    {
+        $coord = WidgetLinkFactory::createCoordinateFromAnything($coord);
+        $this->validateValueGetterCoordinate($coord);
         $widget = $this->getDataWidget();
-        
-        /* @var $col \exface\Core\Widgets\DataColumn */
-        if ($dataColumnName !== null && ! $col = $widget->getColumnByDataColumnName($dataColumnName)) {
-            if ($col = $widget->getColumnByAttributeAlias($dataColumnName)) {
-                $dataColumnName = $col->getDataColumnName();
-            }
+        $dataColumnName = $coord->getColumnCoordinate();
+        $rowNr = $coord->getRowCoordinate();
+
+        if ($dataColumnName !== null && mb_strtolower($dataColumnName) === Data::COORDINATE_ROWCOUNT) {
+            return "(sap.ui.getCore().byId('{$this->getId()}').getModel().getData().rows || []).length";
         }
-        
-        switch (true) {
-            // If we are looking for a specific row, get all data and select that row
-            case is_int($rowNr):
-                return "(function(aAllRows){ return ! aAllRows || aAllRows.length === 0 ? '' : (aAllRows[0]['{$dataColumnName}'] || '') })({$this->buildJsDataGetter(null)}.rows)";
-            // IDEA allow to explicitly request all values of a column as a list
-            //case $rowNr !== null && strcasecmp($rowNr, 'list') === 0:
-            //    $rows = $this->buildJsGetRowsAll('oTable');
-            //    break;
-            
-            // Otherwise get the selected rows and proceed
-            case $rowNr === null:
-                $rows = $this->buildJsGetRowsSelected('oTable');
-                break;
-            default:
-                throw new FacadeRuntimeError('Data row reference "' . $rowNr . '" not supported in UI5 facades!');
-        } 
-        
+
+        $col = $dataColumnName !== null || $coord->hasAggregator() ? $coord->findColumn($widget) : null;
         if ($dataColumnName !== null) {
-            if (mb_strtolower($dataColumnName) === '~rowcount') {
-                return "(sap.ui.getCore().byId('{$this->getId()}').getModel().getData().rows || []).length";
+            if ($col === null) {
+                throw new WidgetCoordinateUnresolvableError($this->getWidget(), $coord, 'Cannot build live value getter for ' . $this->getWidget()->getWidgetType() . ': column "' . $dataColumnName . '" not found!');
             }
-            if (! $col && ! ($widget->getMetaObject()->getUidAttributeAlias() === $dataColumnName)) {
-                throw new WidgetConfigurationError($this->getWidget(), 'Cannot build live value getter for ' . $this->getWidget()->getWidgetType() . ': column "' . $dataColumnName . '" not found!');
-            }
-            $delim = $col && $col->isBoundToAttribute() ? $col->getAttribute()->getValueListDelimiter() : EXF_LIST_SEPARATOR;
-            $colMapper = '.map(function(value,index) { return value === undefined ? "" : value["' . $dataColumnName . '"];}).join("' . $delim . '")';
-        } else {
-            $colMapper = '';
+            $dataColumnName = $col->getDataColumnName();
         }
-        
-        return <<<JS
-        
+
+        switch (true) {
+            // Read the raw model, not the action data projection, for indexed and loaded-row links.
+            case $coord->isTargetingRowNumber():
+                $rows = $this->buildJsGetRowsAll('oTable');
+                $rowValueJs = $dataColumnName === null ? '[oRow]' : 'oRow[' . $this->escapeString($dataColumnName) . ']';
+                $emptyValueJs = $dataColumnName === null ? '[]' : "''";
+                return <<<JS
 (function(){
     var oTable = sap.ui.getCore().byId('{$this->getId()}');
-    return {$rows}{$colMapper};
-}() || '')
+    var oRow = {$rows}[{$rowNr}];
+    if (oRow === undefined || oRow === null) {
+        return {$emptyValueJs};
+    }
+    var mValue = {$rowValueJs};
+    return mValue === undefined || mValue === null ? '' : mValue;
+})()
+JS;
+            case $coord->isTargetingLoadedRows() === true:
+                $rows = $this->buildJsGetRowsAll('oTable');
+                break;
+            case $coord->isTargetingSelection() === true:
+            case $rowNr === null:
+                $rows = $this->buildJsGetRowsSelected('oTable', false);
+                break;
+            default:
+                throw new WidgetCoordinateUnresolvableError($this->getWidget(), $coord, 'Data row reference "' . $rowNr . '" not supported in UI5 facades!');
+        }
 
+        if ($coord->hasAggregator()) {
+            if ($col === null) {
+                throw new WidgetCoordinateUnresolvableError($this->getWidget(), $coord, 'A column is required for aggregation in UI5 facades!');
+            }
+            $valueJs = $this->buildJsAggregateColumnValues($rows, $col, $coord);
+        } elseif ($col !== null) {
+            $delim = $col->isBoundToAttribute() ? $col->getAttribute()->getValueListDelimiter() : EXF_LIST_SEPARATOR;
+            $valueJs = $rows . '.map(function(oRow) { return oRow === undefined ? "" : oRow[' . $this->escapeString($dataColumnName) . ']; }).join(' . $this->escapeString($delim) . ')';
+        } else {
+            $valueJs = $rows;
+        }
+
+        return <<<JS
+(function(){
+    var oTable = sap.ui.getCore().byId('{$this->getId()}');
+    return {$valueJs};
+})()
 JS;
     }
     
@@ -3284,7 +3717,7 @@ JS;
      */
     public function addOnChangeScript($js)
     {
-        if (strpos($js, $this->buildJsValueGetter('~rowcount')) !== false) {
+        if (strpos($js, $this->buildJsValueGetter(Data::COORDINATE_ROWCOUNT)) !== false) {
             $this->addOnRefreshScript($js);
             return $this;
         }
@@ -3302,17 +3735,20 @@ JS;
      * 
      * For single-select widget, this method must return an array with one or zero elements.
      * 
-     * If pagination is used, this method only returns the selections from the current page!
-     * Keeping selections on other pages (depending on `multi_select_saved_on_navigation`) is
-     * handled by syncing via selections model - see `buildJsDataLoaderOnLoadedRestoreSelection()` 
-     * and `buildJsToolbarSelectionCounter()` for more details.
+     * By default, only selected rows belonging to the current page are returned, including
+     * selections hidden in collapsed groups. Pass FALSE to include saved selections from
+     * other pages too, where supported by the widget.
+     *
+     * This is the logical selection, not necessarily the native control's selection.
+     * Selection reconciliation must read native control state before updating saved selections.
      * 
      * @see buildJsDataLoaderOnLoadedRestoreSelection()
      * 
      * @param string $oControlJs
+     * @param bool $onlyOnCurrentPage
      * @return string
      */
-    protected abstract function buildJsGetRowsSelected(string $oControlJs) : string;
+    protected abstract function buildJsGetRowsSelected(string $oControlJs, bool $onlyOnCurrentPage = true) : string;
     
     /**
      * 
@@ -3396,7 +3832,7 @@ JS;
             if (
                 (function(){
                     var oControl = sap.ui.getCore().byId('{$this->getId()}');
-                    var aNewSelection = {$this->buildJsGetRowsSelected('oControl')};
+                    var aNewSelection = {$this->buildJsGetRowsSelected('oControl', false)};
                     var aOldSelection = oControl.data('exfPreviousSelection') || [];
                     var bNoChange = exfTools.data.compareData(aOldSelection, aNewSelection);
                     oControl.data('exfPreviousSelection', aNewSelection);
@@ -3567,6 +4003,20 @@ JS;
     protected function hasConfigurator() : bool
     {
         return ! $this->getWidget()->getConfiguratorWidget()->isDisabled();
+    }
+
+    /**
+     * Returns TRUE if the configurator (cog icon) is hidden.
+     * 
+     * A hidden configurator is still rendered and fully functional - e.g. its filters
+     * keep their prefill bindings and live references - only the buttons to open it are
+     * not shown. Header filters of dynamic pages and the filter summary are not affected.
+     * 
+     * @return bool
+     */
+    protected function isConfiguratorHidden() : bool
+    {
+        return $this->getWidget()->getConfiguratorWidget()->isHidden();
     }
 
     /**

@@ -673,7 +673,7 @@ JS;
     }
     
     /**
-     * 
+     * {@inheritDoc}
      * @see JqueryButtonTrait::buildJsClickCallServerAction()
      */
     protected function buildJsClickCallServerAction(ActionInterface $action, string $jsRequestData, string $jsOnSuccess = '', string $oResultDataJsVar = 'oResultData') : string
@@ -689,7 +689,7 @@ JS;
         if ($input_element && $input_element->getWidget() instanceof ContextBar) {
             $skipEffectsJs = 'false /* Always trigger effects on context bar actions! */';
         } else {
-            $skipEffectsJs = '(sap.ui.getCore().byId("{$input_element->getId()}") !== undefined)';
+            $skipEffectsJs = '(sap.ui.getCore().byId(' . $this->escapeString($input_element->getId()) . ') === undefined)';
         }
         $onModelLoadedJs = <<<JS
 
@@ -742,6 +742,7 @@ JS;
                             {$this->buildJsOnErrorScript()}
 JS;
 		                       		
+        $customScript = '';
         if ($facadeOptUxon = $this->getWidget()->getFacadeOptions($this->getFacade())) {
             if ($facadeOptUxon->hasProperty('custom_request_data_script')) {
                 $customScript .= $facadeOptUxon->getProperty('custom_request_data_script');

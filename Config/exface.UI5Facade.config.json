@@ -160,8 +160,9 @@
    	"LIBS.JEXCEL.CSS": "npm-asset/jspreadsheet-ce/dist/jspreadsheet.css",
  	"LIBS.JEXCEL.CSS_JSUITES": "npm-asset/jsuites/dist/jsuites.css",
 	
-	"LIBS.JSONEDITOR.CSS": "bower-asset/jsoneditor/dist/jsoneditor.min.css",
-	"LIBS.JSONEDITOR.JS": "bower-asset/jsoneditor/dist/jsoneditor.min.js",
+	"LIBS.JSONEDITOR.CSS": "npm-asset/jsoneditor/dist/jsoneditor.min.css",
+	"LIBS.JSONEDITOR.JS": "npm-asset/jsoneditor/dist/jsoneditor.min.js",
+	"LIBS.JSONEDITOR.PICOMODAL": "npm-asset/picomodal/src/picoModal.js",
 	
 	"LIBS.LEAFLET.CSS": "npm-asset/leaflet/dist/leaflet.css",
 	"LIBS.LEAFLET.JS": "npm-asset/leaflet/dist/leaflet.js",
@@ -188,6 +189,7 @@
     "LIBS.PDFVIEWER.DIST": "exface/ui5facade/Facades/js/ui5LabPdf/dist/resources/ui5lab/wl/pdf/",
 
 	"LIBS.SETUPMANAGER.JS": "exface/ui5facade/Facades/js/exfSetupManager.js",
+	"LIBS.TABLELAYOUT.JS": "exface/ui5facade/Facades/js/exfTableLayout.js",
     
     "LIBS.ECHARTS.ECHARTS_JS": "exface/core/Facades/AbstractAjaxFacade/js/echarts/echarts.custom.min.js",
     "LIBS.ECHARTS.THEME_JS": "exface/ui5facade/Facades/js/echarts/ui5theme.js",
@@ -195,14 +197,27 @@
 	"LIBS.TINYCOLOR.JS": "npm-asset/tinycolor2/dist/tinycolor-min.js",
 	"LIBS.TINYGRADIENT.JS": "npm-asset/tinygradient/browser.js",
 	
-	"LIBS.TOASTUI.EDITOR.JS": "exface/ui5facade/Facades/js/toastui-editor/toastui-editor-all.min.js",
-    "LIBS.TOASTUI.EDITOR.CSS": "exface/ui5facade/Facades/js/toastui-editor/toastui-editor.css",
+    "LIBS.MARKIAN.EDITOR.JS": "axenox/markian/dist/markian.min.js",
+    "LIBS.MARKIAN.EDITOR.CSS": "axenox/markian/dist/markian.css",
+    "LIBS.MARKIAN.TRANSLATIONS": "axenox/markian/Translations/",
+    "LIBS.MARKIAN.VIEWER.JS": "axenox/markian/dist/markian-viewer.min.js",
+    "LIBS.MARKIAN.VIEWER.CSS": "axenox/markian/dist/markian-viewer.css",
+    "LIBS.MARKIAN.MARKDOWN.CSS": "npm-asset/github-markdown-css/github-markdown-light.css",
+    "LIBS.MARKIAN.MARKDOWN.CSS_CLASSES": ["markdown-body"],
+    "LIBS.MARKIAN.CODE.JS": "axenox/markian/dist/extensions/code.min.js",
+    "LIBS.MARKIAN.CODE.CSS": "axenox/markian/dist/extensions/code.css",
+    "LIBS.MARKIAN.CODE.LANGUAGES": "axenox/markian/dist/extensions/languages/",
+    "LIBS.MARKIAN.BRIDGE.JS": "exface/core/Facades/AbstractAjaxFacade/js/markian/MarkianAdapter.js",
+    "LIBS.MARKIAN.MERMAID.JS": "axenox/markian/dist/extensions/mermaid.min.js",
+    "LIBS.MARKIAN.MERMAID.CSS": "axenox/markian/dist/extensions/mermaid.css",
+    "LIBS.MARKIAN.VIEWER_MERMAID.JS": "axenox/markian/dist/extensions/viewer-mermaid.min.js",
+    "LIBS.MARKIAN.VIEWER_MERMAID.CSS": "axenox/markian/dist/extensions/viewer-mermaid.css",
+    "LIBS.PELE.JS": "npm-asset/pele/dist/pele.global.js",
     
     "LIBS.MOMENT.JS": "npm-asset/moment/min/moment.min.js",
     "LIBS.MOMENT.LOCALES": "npm-asset/moment/locale",
 
-	"LIBS.MERMAID.JS": "exface/ui5facade/Facades/js/mermaid/mermaid.iife.min.js",
-	"LIBS.PANZOOM.JS": "exface/core/Facades/AbstractAjaxFacade/js/svg-pan-zoom.min.js",
+	"LIBS.PANZOOM.JS": "npm-asset/svg-pan-zoom/dist/svg-pan-zoom.min.js",
 
 	"LIBS.PERSPECTIVE.LOADER.JS": "exface/core/Facades/AbstractAjaxFacade/js/perspective/perspective-loader.js",
 	"LIBS.PERSPECTIVE.CLIENT.JS": "npm-asset/perspective-dev--client/dist/esm/perspective.inline.js",

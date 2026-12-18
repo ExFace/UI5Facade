@@ -1,8 +1,6 @@
 <?php
 namespace exface\UI5Facade\Facades\Elements;
 
-use exface\Core\CommonLogic\DataSheets\DataAggregation;
-use exface\Core\CommonLogic\Model\RelationPath;
 use exface\Core\Exceptions\Widgets\WidgetFunctionUnknownError;
 use exface\Core\Facades\AbstractAjaxFacade\Elements\JqueryDataConfiguratorTrait;
 use exface\Core\DataTypes\BooleanDataType;
@@ -207,16 +205,28 @@ JS;
     
     public function registerRefreshListeners(string $oControllerJs) : void
     {
-        $onActionEffectJs = $this->getFacade()->getElement($this->getWidget()->getWidgetConfigured())->buildJsRefresh(true, $oControllerJs);
+        $configuredElement = $this->getFacade()->getElement($this->getWidget()->getWidgetConfigured());
+        $onActionEffectJs = $configuredElement->buildJsRefresh(true, $oControllerJs);
+        // Let multi-select tables check, if their saved selection can still be found in the table after the action
+        // (not deleted and still matching the fixed filters).
+        // Optional capability of data elements - detected via method_exists() like the checks below.
+        if (method_exists($configuredElement, 'buildJsSelectionValidatorRequest')) {
+            $onActionEffectJs = $configuredElement->buildJsSelectionValidatorRequest() . $onActionEffectJs;
+        }
         // If the configured widget is an editable data widget, only react to action effects if
-        // no unsaved changes exist or the widget is explicitly required to refresh (by button config)!
+        // no unsaved changes would be lost or the widget is explicitly required to refresh (by button config)!
         $dataElement = $this->getDataElement();
         $dataWidget = $dataElement->getWidget();
         if ($dataWidget instanceof iCanEditData && $dataWidget->isEditable() && method_exists($dataElement, 'buildJsEditableChangesChecker')) {
+            // Elements keeping their changes on refresh (e.g. spreadsheets merging user data) tell, that nothing is
+            // lost. Optional capability of data elements - detected via method_exists() like in the check above.
+            $changesLostJs = method_exists($dataElement, 'buildJsEditableChangesLostOnRefreshChecker') 
+                ? $dataElement->buildJsEditableChangesLostOnRefreshChecker() 
+                : $dataElement->buildJsEditableChangesChecker();
             $onActionEffectJs = <<<JS
 
                     if (
-                        ! {$dataElement->buildJsEditableChangesChecker()}
+                        ! {$changesLostJs}
                         || ((oParams || {}).refresh_widgets || []).indexOf('{$dataWidget->getId()}') !== -1
                     ) { 
                         {$onActionEffectJs} 
@@ -529,7 +539,7 @@ JS;
                             content: [
                                 {$this->buildJsFilters()}
         					]
-                        })
+                        }).addStyleClass("sapUiSmallMarginTop")
                     ]
                 }),
 JS;
@@ -553,7 +563,8 @@ JS;
                         path: '{$this->getModelNameForConfig()}>/sortables',
                         template: new sap.m.P13nItem({
                             columnKey: "{{$this->getModelNameForConfig()}>attribute_alias}",
-                            text: "{{$this->getModelNameForConfig()}>caption}"
+                            text: "{{$this->getModelNameForConfig()}>caption}",
+                            tooltip: "{{$this->getModelNameForConfig()}>hint}"
                         })
                     },
                     sortItems: {
@@ -608,22 +619,31 @@ JS;
         
         return <<<JS
 
-                new sap.m.P13nColumnsPanel('{$this->getId()}_ColumnsPanel', {
+                new exface.openui5.P13nColumnsPanelWithDescription('{$this->getId()}_ColumnsPanel', {
                     title: "{$this->translate('WIDGET.DATATABLE.SETTINGS_DIALOG.COLUMNS')}",
+                    descriptionColumnTitle: "{$this->translate('WIDGET.DATATABLE.SETTINGS_DIALOG.COLUMN_DESCRIPTION')}",
                     visible: true,
                     changeColumnsItems: function(oEvent){
                         var aItems = oEvent.getParameters().items;
                         var oModel = oEvent.getSource().getModel('{$this->getModelNameForConfig()}');
-                        var aNewColModel = [];
+                        // The panel reports only toggleable columns. Treat its items as a partial update:
+                        // a hidden grouping column is not listed, but the table still needs it for grouping.
+                        var aColumns = oModel.getProperty('/columns');
+                        var mUnchangedColumns = new Map(aColumns.map(oColConf => [oColConf.column_id, oColConf]));
+                        var aChangedColumns = [];
                         aItems.forEach(oItem => {
-                            oModel.getData()['columns'].forEach(oColConf => {
-                                if (oColConf.column_id === oItem.columnKey) {
-                                    oColConf.visible = oItem.visible;
-                                    aNewColModel.push(oColConf);
-                                    return;
-                                }
-                            });
+                            var oColConf = mUnchangedColumns.get(oItem.columnKey);
+                            if (oColConf) {
+                                aChangedColumns.push(Object.assign({}, oColConf, {visible: oItem.visible}));
+                                mUnchangedColumns.delete(oItem.columnKey);
+                            }
                         });
+                        // The map now contains only columns omitted by the panel. Keep them in their
+                        // original slots and fill the remaining slots in the order reported by the panel.
+                        var iChangedColumn = 0;
+                        var aNewColModel = aColumns.map(oColConf => mUnchangedColumns.has(oColConf.column_id)
+                            ? oColConf
+                            : aChangedColumns[iChangedColumn++]);
                         oModel.setProperty('/columns', aNewColModel);
                         oModel.refresh(true);
                     },
@@ -633,6 +653,7 @@ JS;
                         template: new sap.m.P13nItem({
                             columnKey: "{{$this->getModelNameForConfig()}>column_id}",
                             text: "{{$this->getModelNameForConfig()}>caption}",
+                            tooltip: "{{$this->getModelNameForConfig()}>description}",
                             visible: "{{$this->getModelNameForConfig()}>visible}"
                         })
                     },
@@ -772,17 +793,16 @@ JS;
         $widget = $this->getWidget();
 
         if ($this->hasTabColumns() === true) {
-            $cols = $widget->getDataWidget()->getColumns();
-            // Add all optional columns from the configurator here
-            if ($widget instanceof DataTableConfigurator && $widget->hasOptionalColumns()) {
-                $cols = array_merge($cols, $widget->getOptionalColumns());
-            }
+            $cols = $widget->getColumnsIncludingOptional();
+            $hints = $widget->getColumnHints();
             foreach ($cols as $col) {
                 $data[] = [
                     "attribute_alias" => $col->getAttributeAlias(),
                     "column_id" => $this->getFacade()->getElement($col)->getId(),
                     "column_name" => $col->getDataColumnName(),
                     "caption" => $col->getCaption(),
+                    "description" => $hints[$col->getId()] ?? null,
+                    "hidden" => $col->isHidden(),
                     "visible" => $col->isHidden() || $col->getVisibility() === EXF_WIDGET_VISIBILITY_OPTIONAL ? false : true,
                     "visibleInitially" => $col->isHidden() || $col->getVisibility() === EXF_WIDGET_VISIBILITY_OPTIONAL ? false : true,
                     "toggleable" => $col->isHidden() ? false : true,
@@ -794,15 +814,24 @@ JS;
     }
 
     /**
+     * Builds the model of the fields offered by the advanced search, including their hints.
+     *
+     * Core decides which attributes are searchable and how they are described - see
+     * `DataConfigurator::getFilterableAttributes()` and `DataConfigurator::getFilterableAttributeHints()`.
+     * The hints do not contain debug information.
+     *
      * @return string
      */
     protected function buildJsonModelForSearchables() : string
     {
         $data = [];
-        foreach ($this->getWidget()->getFilterableAttributes() as $title => $alias) {
+        $widget = $this->getWidget();
+        $hints = $widget->getFilterableAttributeHints();
+        foreach ($widget->getFilterableAttributes() as $alias => $title) {
             $data[] = [
                 "attribute_alias" => $alias,
-                "caption" => $title
+                "caption" => $title,
+                "hint" => $hints[$alias] ?? null
             ];
         }
 
@@ -810,16 +839,23 @@ JS;
     }
 
     /**
+     * Builds the model of the fields offered by the sorting tab, including their hints.
+     *
+     * The hints are the same as in the columns tab and the advanced search - see
+     * `DataConfigurator::getSortableAttributeHints()` and `DataConfigurator::getColumnHints()`.
      *
      * @return string
      */
     protected function buildJsonModelForSortables() : string
     {
         $data = [];
-        foreach ($this->getWidget()->getSortableAttributes() as $title => $alias) {
+        $widget = $this->getWidget();
+        $hints = $widget->getSortableAttributeHints();
+        foreach ($widget->getSortableAttributes() as $alias => $title) {
             $data[] = [
                 "attribute_alias" => $alias,
-                "caption" => $title
+                "caption" => $title,
+                "hint" => $hints[$alias] ?? null
             ];
         }
         return json_encode($data, JSON_UNESCAPED_UNICODE);
@@ -1263,10 +1299,7 @@ JS;
         // enable in the columns tab of the configurator. Optional columns are not part of the data widget
         // when rendering, but users can filter over them, so they need parsers too (e.g. a hidden
         // DateTime column like "Changed on" would otherwise send "17.10.26 06:20" to the server as-is).
-        $cols = $dataWidget->getColumns();
-        if ($widget instanceof DataTableConfigurator && $widget->hasOptionalColumns()) {
-            $cols = array_merge($cols, $widget->getOptionalColumns());
-        }
+        $cols = $widget->getColumnsIncludingOptional();
         foreach ($cols as $col) {
             if (! $col->isFilterable() || ! $col->isBoundToAttribute()) {
                 continue;
@@ -1280,7 +1313,7 @@ JS;
         // source the panel uses for its field list (see buildJsonModelForSearchables()), so this guarantees
         // a parser for every selectable field. Aside from columns, it also contains attributes required
         // by formulas of calculated columns and the attributes of regular configurator filters.
-        foreach ($widget->getFilterableAttributes() as $alias) {
+        foreach ($widget->getFilterableAttributes() as $alias => $caption) {
             if (array_key_exists($alias, $dataTypes)) {
                 continue;
             }
@@ -1319,7 +1352,12 @@ JS;
         return $this;
     }
     
-    protected function hasTabColumns() : bool
+    /**
+     * Returns whether column personalization is enabled for the data widget.
+     *
+     * @return bool
+     */
+    public function hasTabColumns() : bool
     {
         return $this->include_columns_tab;
     }

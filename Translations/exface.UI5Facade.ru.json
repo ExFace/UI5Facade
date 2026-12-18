@@ -68,6 +68,7 @@
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.TITLE": "Настройки таблицы",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.FILTERS": "Фильтры",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.COLUMNS": "Столбцы",
+	"WIDGET.DATATABLE.SETTINGS_DIALOG.COLUMN_DESCRIPTION": "Описание",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.SORTING": "Сортировка",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.ADVANCED_SEARCH": "Расширенный поиск",
 	
@@ -85,6 +86,8 @@
 	
 	"WIDGET.INPUTPASSWORD.CONFIRM": "Подвтердите пароль",	
 	"WIDGET.INPUTPASSWORD.DONT_MATCH": "Пароли не совпадают",
+	"WIDGET.INPUTCOMBOTABLE.FILTERED_HINT": "Результаты отфильтрованы.",
+	"WIDGET.INPUTCOMBOTABLE.FILTERED_EDITABLE_HINT": "Результаты отфильтрованы. Доступные фильтры можно просмотреть или изменить в диалоге поиска.",
 	
 	"WIDGET.PAGINATOR.NEXT_PAGE": "Следующая страница",
 	"WIDGET.PAGINATOR.PREVIOUS_PAGE": "Предыдущая страница"

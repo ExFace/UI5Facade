@@ -1,6 +1,8 @@
 <?php
 namespace exface\UI5Facade\Facades\Elements;
 
+use exface\Core\Interfaces\Widgets\WidgetLinkCoordinateInterface;
+
 use exface\Core\Widgets\InputDate;
 use exface\Core\DataTypes\DateDataType;
 use exface\Core\DataTypes\TimeDataType;
@@ -86,12 +88,14 @@ JS;
      */
     public function buildJsProperties()
     {
+        $calendarWeekNumbering = $this->getWidget()->getFirstDayOfWeek() === DateDataType::WEEKDAY_MONDAY ? 'ISO_8601' : 'WesternTraditional';
         // UI5-Upgrade - using custom data types with string declarations is no longer supported/throws warnings
         // so here we need to use the proper constructor now
         $options = parent::buildJsProperties() . <<<JS
 
             valueFormat: '{$this->buildJsValueFormat()}',
             displayFormat: '{$this->getDisplayFormat()}',
+            calendarWeekNumbering: {$this->escapeString($calendarWeekNumbering)},
             placeholder: " ",
 JS;
         return $options;
@@ -151,9 +155,9 @@ JS;
      * {@inheritDoc}
      * @see \exface\UI5Facade\Facades\Elements\UI5AbstractElement::buildJsValueGetter()
      */
-    public function buildJsValueGetter()
+    public function buildJsValueGetter(string|WidgetLinkCoordinateInterface|null $coord = null) : string
     {
-        $rawValueGetter = parent::buildJsValueGetter();
+        $rawValueGetter = parent::buildJsValueGetter($coord);
         return <<<JS
 function() {
     return {$this->getFacade()->getDataTypeFormatter($this->getWidget()->getValueDataType())->buildJsFormatParser($rawValueGetter)};

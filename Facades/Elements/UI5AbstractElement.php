@@ -1,6 +1,11 @@
 <?php
 namespace exface\UI5Facade\Facades\Elements;
 
+use exface\Core\Factories\WidgetLinkFactory;
+
+use exface\Core\Interfaces\Widgets\WidgetLinkCoordinateInterface;
+use exface\Core\Interfaces\Widgets\WidgetLinkInterface;
+
 use exface\Core\Facades\AbstractAjaxFacade\Elements\AbstractJqueryElement;
 use exface\Core\CommonLogic\Constants\Icons;
 use exface\Core\Interfaces\Exceptions\ExceptionInterface;
@@ -194,12 +199,13 @@ JS;
      * Returns the SAP icon URI (e.g. "sap-icon://edit") for the given icon name
      * 
      * @param string $icon_name
+     * @param string|null $iconSet Overrides the widget's icon set, e.g. for icons inherited from a tile.
      * @return string
      */
-    protected function getIconSrc($icon_name)
+    protected function getIconSrc($icon_name, ?string $iconSet = null)
     {
         $widget = $this->getWidget();
-        if ($widget instanceof iHaveIcon) {
+        if ($iconSet === null && $widget instanceof iHaveIcon) {
             $iconSet = $widget->getIconSet();
         }
         
@@ -243,8 +249,10 @@ JS;
      * {@inheritDoc}
      * @see \exface\Core\Facades\AbstractAjaxFacade\Elements\AbstractJqueryElement::buildJsValueGetter()
      */
-    public function buildJsValueGetter()
+    public function buildJsValueGetter(string|WidgetLinkCoordinateInterface|null $coord = null) : string
     {
+        $coord = WidgetLinkFactory::createCoordinateFromAnything($coord);
+        $this->validateValueGetterCoordinate($coord);
         $widget = $this->getWidget();
         if ($widget instanceof iHaveValue) {
             return "sap.ui.getCore().byId('{$this->getId()}').{$this->buildJsValueGetterMethod()}";
@@ -252,7 +260,7 @@ JS;
             return '""';
         }
     }
-    
+
     /**
      * 
      * {@inheritDoc}
@@ -349,7 +357,7 @@ JS;
     }
     
     /**
-     * Retruns the JS code, that hides or shows the control depending on the $visible argument
+     * Returns the JS code, that hides or shows the control depending on the $visible argument
      * 
      * Additionally the DOM element MUST fire the custom `visibleChange` event, so other controls
      * can react to visibility changes. UI5 itself does not seem to provide a hide/show event.
@@ -601,15 +609,32 @@ JS;
         return [];
     }
     
+    /**
+     * Registers JS code to be executed every time the given binding of this control changes.
+     * 
+     * The handler is attached to the UI5 binding (e.g. `rows`, `items`) in the controller's
+     * onInit phase. If the control or the binding do not exist at that moment (e.g. lazily
+     * created popups or controls without a model yet), the handler is silently skipped.
+     * 
+     * @param string $bindingName name of the UI5 binding (aggregation or property) to observe
+     * @param string $script JS code to run inside the binding change handler
+     * @param string $oEventJs name of the JS variable holding the change event inside $script
+     * 
+     * @return UI5AbstractElement
+     */
     public function addOnBindingChangeScript(string $bindingName, string $script, string $oEventJs = 'oEvent') : UI5AbstractElement
     {
         $handler = <<<JS
 
-                sap.ui.getCore().byId("{$this->getId()}")
-                    .getBinding("{$bindingName}")
-                    .attachChange(function({$oEventJs}){
-                    {$script}
-                });
+                (function(){
+                    // The control may not exist yet (e.g. in lazily created popups) or may not have a model yet.
+                    var oControl = sap.ui.getCore().byId("{$this->getId()}");
+                    var oBinding = oControl ? oControl.getBinding("{$bindingName}") : null;
+                    if (! oBinding) return;
+                    oBinding.attachChange(function({$oEventJs}){
+                        {$script}
+                    });
+                })();
 JS;
         $this->getController()->addOnInitScript($handler);
         return $this;
@@ -637,6 +662,19 @@ JS;
         parent::addOnChangeScript($js);
         $this->getController()->addOnEventScript($this, self::EVENT_NAME_REFRESH, $js);
         return $this;
+    }
+
+    /**
+     * Updates linked values on refresh for explicit row scopes and on selection for selected rows.
+     *
+     * @param \exface\Core\Interfaces\Widgets\WidgetLinkInterface $link
+     * @param string $js
+     * @return void
+     */
+    protected function addOnWidgetLinkChangeScript(WidgetLinkInterface $link, string $js) : void
+    {
+        $element = $this->getFacade()->getElement($link->getTargetWidget());
+        $element->addOnChangeAtCoordinateScript($js, $link->getTargetCoordinate());
     }
     
     public function getServerAdapter() : UI5ServerAdapterInterface
@@ -724,6 +762,7 @@ JS;
         
         $widget = $this->getWidget();
         
+        // hidden_if
         // hidden_if
         if ($this->isVisible()) {
             if ($condProp = $widget->getHiddenIf()) {
@@ -956,7 +995,9 @@ JS, false);
      * comfortable ResizeHandler, but it turns out, it does not always work. 
      * 
      * Known issues of the ResizeHandler being solved here:
-     * - Cannot attach a ResizeHandler to sap.m.IconTabFilter - JS error (missing DOM element?)
+     * - The ResizeHandler only accepts DOM nodes or controls. Plain elements like sap.m.IconTabFilter or
+     *   sap.ui.layout.form.FormElement produce an endless "parameter 1 is not of type 'Node'" error on every
+     *   resize check, so the listener is attached to the closest parent control instead.
      * - Extending/collapsing the header of a sap.f.DynamicPage does not trigger ResizeHandler at all
      * 
      * @return UI5AbstractElement
@@ -969,7 +1010,7 @@ JS, false);
     var oDynamicPage = oController.findParentOfType(oControl, sap.f.DynamicPage);
     var oParent = oControl.getParent();
     
-    while (oParent instanceof sap.m.IconTabFilter) {
+    while (oParent && ! (oParent instanceof sap.ui.core.Control)) {
         oParent = oParent.getParent();
     }
     if (oParent) {

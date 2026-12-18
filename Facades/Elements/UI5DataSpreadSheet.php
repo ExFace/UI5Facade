@@ -11,11 +11,13 @@ class UI5DataSpreadSheet extends UI5AbstractElement implements UI5DataElementInt
     use UI5JExcelTrait, UI5DataElementTrait {
         UI5DataElementTrait::buildJsDataResetter as buildJsDataResetterViaTrait;
         UI5DataElementTrait::buildJsDataLoaderOnLoaded as buildJsDataLoaderOnLoadedViaTrait;
+        UI5DataElementTrait::buildJsDataLoaderParams as buildJsDataLoaderParamsViaTrait;
         UI5DataElementTrait::buildJsCallFunction as buildJsCallFunctionViaUI5DataDataElementTrait;
         UI5JExcelTrait::buildJsIsCellRequired insteadof UI5DataElementTrait;
         UI5JExcelTrait::buildJsDataResetter as buildJsJExcelResetter;
         UI5JExcelTrait::buildJsDataGetter as buildJsJExcelDataGetter;
         UI5JExcelTrait::buildJsValueGetter insteadof UI5DataElementTrait;
+        UI5JExcelTrait::validateValueGetterCoordinate insteadof UI5DataElementTrait;
         UI5JExcelTrait::registerExternalModules insteadof UI5DataElementTrait;
         UI5JExcelTrait::buildJsChangesGetter insteadof UI5DataElementTrait;
         UI5JExcelTrait::buildJsDataSetter insteadof UI5DataElementTrait;
@@ -67,6 +69,32 @@ JS;
 
 JS;
     }
+
+    /**
+     * Remembers the current rows before the data is reloaded if the spreadsheet merges unsaved user data.
+     * 
+     * See `lazy_loading_merges_user_data` of the `DataSpreadSheet`.
+     * 
+     * {@inheritDoc}
+     * @see UI5DataElementTrait::buildJsDataLoaderParams()
+     */
+    protected function buildJsDataLoaderParams(string $oControlEventJsVar = 'oControlEvent', string $oParamsJs = 'params', $keepPagePosJsVar = 'bKeepPagingPos') : string
+    {
+        return $this->buildJsDataLoaderParamsViaTrait($oControlEventJsVar, $oParamsJs, $keepPagePosJsVar) . $this->buildJsUserInputRemember();
+    }
+
+    /**
+     * Unsaved changes are kept if the spreadsheet merges them into lazy loaded data
+     * 
+     * See `DataSpreadSheet::getLazyLoadingMergesUserData()`.
+     * 
+     * {@inheritDoc}
+     * @see UI5JExcelTrait::isUserInputKeptOnRefresh()
+     */
+    protected function isUserInputKeptOnRefresh() : bool
+    {
+        return $this->isLazyLoading() && $this->getWidget()->getLazyLoadingMergesUserData();
+    }
     
     /**
      *
@@ -83,7 +111,7 @@ JS;
      * {@inheritdoc}
      * @see UI5DataElementTrait::buildJsGetRowsSelected()
      */
-    protected function buildJsGetRowsSelected(string $oTableJs): string
+    protected function buildJsGetRowsSelected(string $oTableJs, bool $onlyOnCurrentPage = true): string
     {
         return '[]';
     }
@@ -95,6 +123,41 @@ JS;
     protected function buildJsDataResetter() : string
     {
         return $this->buildJsDataResetterViaTrait() . ';' . $this->buildJsJExcelResetter();
+    }
+    
+    /**
+     * Does not restore changes from the UI5 changes model after a refresh.
+     * 
+     * Spreadsheet edits never reach the UI5 model - the jExcel widget tracks them itself (see
+     * `buildJsEditableChangesChecker()`). The UI5 changes model only contains differences between
+     * loaded rows matched by UID. For rows without a UID (e.g. template rows) these are collisions,
+     * that would overwrite values of the refreshed data. Unsaved edits survive a refresh only if
+     * the spreadsheet merges them itself (`lazy_loading_merges_user_data`).
+     * 
+     * {@inheritDoc}
+     * @see UI5DataElementTrait::buildJsEditableChangesApplyToModel()
+     */
+    protected function buildJsEditableChangesApplyToModel(string $oModelJs) : string
+    {
+        return '';
+    }
+    
+    /**
+     * Asks to discard changes before a refresh unless the spreadsheet merges them into the refreshed data.
+     * 
+     * Spreadsheet edits are tracked by the jExcel widget and not in the UI5 changes model checked by
+     * default. If the spreadsheet merges its changes itself (see `isUserInputKeptOnRefresh()`),
+     * nothing is lost and no confirmation is needed.
+     * 
+     * {@inheritDoc}
+     * @see UI5DataElementTrait::buildJsEditableChangesLostOnRefreshChecker()
+     */
+    public function buildJsEditableChangesLostOnRefreshChecker() : string
+    {
+        if ($this->isUserInputKeptOnRefresh()) {
+            return 'false';
+        }
+        return $this->buildJsEditableChangesChecker();
     }
     
     /**

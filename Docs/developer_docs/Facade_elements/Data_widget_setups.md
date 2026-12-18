@@ -15,7 +15,7 @@ consumes the setup state is documented in [DataConfigurator.md](DataConfigurator
 
 ## Setups are simplified mutations
 
-Setups are closely related to [mutations](https://github.com/ExFace/Core/blob/1.x-dev/Docs/understanding_the_metamodel/Mutations/index.md): they also modify the model of a widget, but under much
+Setups are closely related to [mutations](https://github.com/ExFace/Core/blob/1.x-dev/Docs/Metamodel/Mutations/index.md): they also modify the model of a widget, but under much
 stricter rules - so strict that an end user can safely apply them. Consequently every setup
 prototype implements `MutationInterface` (extending `AbstractMutation`) and can be used inside the
 regular mutation engine as well. The opposite is not true: arbitrary mutations cannot be used as
@@ -41,7 +41,7 @@ of a mutation if needed.
 | Widget functions `dump_setup`, `apply_setup`, `clear_applied_setup`, `track_setup_changes`, `reset_setup_change_tracking` | [`Facades/Elements/UI5DataTable.php`](../../../Facades/Elements/UI5DataTable.php), `buildJsCallFunction()` |
 | Setups tab inside the P13n dialog, auto-apply on view show, reset behavior | [`Facades/Elements/UI5DataConfigurator.php`](../../../Facades/Elements/UI5DataConfigurator.php) |
 | Setups quick-select menu in the data toolbar | [`Facades/Elements/Traits/UI5DataElementTrait.php`](../../../Facades/Elements/Traits/UI5DataElementTrait.php), `buildJsSetupQuickSelectMenu()` |
-| `exface.openui5.P13nLayoutPanel` (host panel for the setups tab) | [`Facades/js/openui5.controls.js`](../../../Facades/js/openui5.controls.js) |
+| `exface.openui5.P13nLayoutPanel` (host panel for the setups tab), `exface.openui5.P13nColumnsPanelWithDescription` (columns tab with description column), `exface.openui5.P13AdvancedSearchPanel` | [`Facades/js/openui5.controls.js`](../../../Facades/js/openui5.controls.js) |
 | Setups table, its filters, columns and buttons (widget models) | `exface\Core\Widgets\DataTableConfigurator` |
 | Widget model function constants and their UXON docs | `exface\Core\Widgets\DataTable` (`FUNCTION_APPLY_SETUP`, `FUNCTION_DUMP_SETUP`, …) |
 | Persisted setups | Meta objects `exface.Core.WIDGET_SETUP` and `exface.Core.WIDGET_SETUP_USER` |
@@ -55,7 +55,7 @@ widget models and wire their actions to the configured table's facade element.
 
 ## Identity of a setup
 
-A setup is bound to a widget by a triple, used identically in the metamodel and in IndexedDB:
+A setup is bound to a widget by a triple, used identically in the metamodel and in local preferences:
 
 | Part | Source in PHP |
 |---|---|
@@ -63,7 +63,7 @@ A setup is bound to a widget by a triple, used identically in the metamodel and 
 | `widget_id` | `$dataWidget->getIdInScreen()` |
 | `object_id` | `$dataWidget->getMetaObject()->getId()` |
 
-The slug identifies the *screen* (page or dialog - see [global UI structure](https://github.com/ExFace/Core/blob/1.x-dev/Docs/understanding_the_metamodel/Global_UI_principles/index.md)), so a dialog that is reused on
+The slug identifies the *screen* (page or dialog - see [global UI structure](https://github.com/ExFace/Core/blob/1.x-dev/Docs/Widgets/index.md)), so a dialog that is reused on
 several pages keeps its setups. Setups whose screen or widget can no longer be resolved are flagged
 by the Core cleanup handler `DataTableConfigurator::onCleanUp()` and filtered out of the setups
 table.
@@ -83,9 +83,19 @@ Setups are normal metamodel data:
 
 `exfSetupManager` remembers the *last applied* setup per widget in IndexedDB through Dexie:
 
-- database `exf-ui5-widgets`, schema version 3, store `setups`
-- primary key `[slug+widget_id+object_id]`, secondary indexes `setup_uid` and `date_last_applied`
-- entry: `{slug, widget_id, object_id, setup_uid, setup_uxon, setup_name, date_last_applied}`
+- database `exf-ui5-widgets`, schema version 4, store `current_setups`
+- primary key `[installation+slug+widget_id+object_id]`, secondary indexes `setup_uid` and `date_last_applied`
+- entry: `{installation, slug, widget_id, object_id, setup_uid, setup_uxon, setup_name, date_last_applied}`
+
+Each controller initializes the manager with `$this->getWorkbench()->getInstallationName()`.
+Installations sharing an origin (for example `/dev/` and `/prod/`) therefore remember their
+current setups independently. Installation names must be distinct.
+
+The legacy `setups` store is retained. On the first local storage operation for each installation,
+its entries are copied into `current_setups` in the same transaction as the operation, and the
+`installations` store records that the import is complete. Legacy entries have no installation
+identity, so each installation initially inherits the existing shared preferences. Subsequent
+applies and resets affect only that installation; a reset never re-imports a legacy entry.
 
 IndexedDB cannot change the primary key of an existing store, so version 2 deletes the v1 store and
 version 3 recreates it with the current key. Entries created before that upgrade are lost by design.
@@ -130,8 +140,12 @@ The payload is produced by `exfSetupManager.datatable.getConfiguration()` and co
 
 Notes on the contract:
 
+Notes on the contract:
+
 - `columns` uses `column_name`. Older setups used `attribute_alias`; `applyConfiguration()` still
   matches on it, so never drop that fallback.
+- Setup export omits permanently hidden columns (`hidden: true` or `visibility: "hidden"`).
+  Optional and `hidden_if` columns can still be saved, even when not currently visible.
 - `custom_width` only exists for columns the user resized manually (`_exfCustomColWidth`) and is
   only applied to `sap.ui.table.Table`.
 - `sorters` use UI5 directions (`Ascending`/`Descending`), matching the `/sorters` model path.
@@ -234,6 +248,8 @@ regular filters, clears `_exfChangedBySetup` on all table columns, deletes the I
 `dexie.deleteCurrentSetup()` and calls `reset_setup_change_tracking()`. Reset therefore also means
 "stop using the locally remembered setup".
 
+See the [test instructions](../../../Tests/README.md) for setup storage regression coverage.
+
 ## Change tracking and the quick-select menu
 
 `trackConfigChanges()` sets `_exfConfigChanged` on the table and listens to:
@@ -262,8 +278,8 @@ On `appliedWidgetSetup` the trait updates the caption and the active marker in t
 3. A setup prototype describes exactly one configurator widget type. New widget types get a new
 	setup prototype, reusing the existing mutation rules wherever the aspect is the same.
 4. Store canonical ExFace comparators; translate only at the adapter boundary.
-5. Use the identity triple everywhere. Never key local storage by page UID or by the full UI5
-	control id.
+5. Use the identity triple everywhere, with the installation name as an additional local storage
+	scope. Never key local storage by page UID or by the full UI5 control id.
 6. Do not mutate `/advanced_search` directly - use the `P13AdvancedSearchPanel` methods so header
 	synchronization and events stay intact.
 7. Setup-controlled column visibility must keep setting `_exfChangedBySetup`, otherwise `hidden_if`

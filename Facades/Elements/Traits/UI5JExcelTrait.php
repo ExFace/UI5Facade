@@ -1,6 +1,7 @@
 <?php
 namespace exface\UI5Facade\Facades\Elements\Traits;
 
+use exface\Core\Facades\AbstractAjaxFacade\Elements\AbstractJqueryElement;
 use exface\Core\Facades\AbstractAjaxFacade\Elements\JExcelTrait;
 use exface\Core\Interfaces\WidgetInterface;
 use exface\UI5Facade\Facades\Interfaces\UI5ControllerInterface;
@@ -107,13 +108,31 @@ trait UI5JExcelTrait {
     }
     
     /**
+     * Returns changes of the spreadsheet if it has any
+     * 
+     * The change is marked with `keptOnRefresh: true` if a refresh will not lose it (see `isUserInputKeptOnRefresh()`).
+     * Containers will refresh despite such changes, while close confirmations still include them.
      *
      * {@inheritDoc}
      * @see \exface\UI5Facade\Facades\Elements\UI5AbstractElement::buildJsChangesGetter()
      */
     public function buildJsChangesGetter(bool $onlyVisible = false) : string
     {
-        return "({$this->buildJsJqueryElement()}[0] && {$this->buildJsJqueryElement()}[0].exfWidget.hasChanges() ? [{elementId: '{$this->getId()}', caption: {$this->escapeString($this->getCaption())}}] : [])";
+        $keptOnRefreshJs = $this->isUserInputKeptOnRefresh() ? 'true' : 'false';
+        $keptOnRefreshProp = AbstractJqueryElement::CHANGE_PROPERTY_KEPT_ON_REFRESH;
+        return "({$this->buildJsJqueryElement()}[0] && {$this->buildJsJqueryElement()}[0].exfWidget.hasChanges() ? [{elementId: '{$this->getId()}', caption: {$this->escapeString($this->getCaption())}, {$keptOnRefreshProp}: {$keptOnRefreshJs}}] : [])";
+    }
+    
+    /**
+     * Returns TRUE if unsaved changes are merged into the data when refreshing it from the server
+     * 
+     * Override this method in elements, that merge their unsaved changes into refreshed data.
+     * 
+     * @return bool
+     */
+    protected function isUserInputKeptOnRefresh() : bool
+    {
+        return false;
     }
     
     /**

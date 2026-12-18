@@ -145,6 +145,7 @@
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.TITLE": "Table Settings",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.FILTERS": "Filters",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.COLUMNS": "Columns",
+	"WIDGET.DATATABLE.SETTINGS_DIALOG.COLUMN_DESCRIPTION": "Description",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.SORTING": "Sorting",
 	"WIDGET.DATATABLE.SETTINGS_DIALOG.ADVANCED_SEARCH": "Advanced Search",
 
@@ -170,6 +171,8 @@
 	"WIDGET.INPUTPASSWORD.CONFIRM": "Confirm password",	
 	"WIDGET.INPUTPASSWORD.DONT_MATCH": "Passwords do not match",
 	
+	"WIDGET.INPUTCOMBOTABLE.FILTERED_HINT": "Results are filtered.",
+	"WIDGET.INPUTCOMBOTABLE.FILTERED_EDITABLE_HINT": "Results are filtered. Open the search dialog to view or change available filters.",
 	"WIDGET.INPUTCOMPBOTABLE.ERROR_INVALID_KEY": "is not a valid value! Please select an existing value from the list!",
 	"WIDGET.INPUTCOMPBOTABLE.ERROR_KEYS_VALUES_MISMATCH": "includes one or more invalid values: please select existing values from the list only!",
 	

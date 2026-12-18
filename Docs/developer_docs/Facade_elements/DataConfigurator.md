@@ -28,6 +28,7 @@ documented in [Data_widget_setups.md](Data_widget_setups.md).
 | `UI5Tabs` | Base UI5 facade element and controller integration. |
 | [`UI5DataTable`](../../../Facades/Elements/UI5DataTable.php) | Applies column personalization, synchronizes table-header sorting and filtering, sets indicators, and reloads data. |
 | [`P13AdvancedSearchPanel`](../../../Facades/js/openui5.controls.js) | Owns and edits canonical advanced-search conditions in the browser. |
+| [`P13nColumnsPanelWithDescription`](../../../Facades/js/openui5.controls.js) | Columns tab: the standard `sap.m.P13nColumnsPanel` with an additional visible description column. |
 | [`exfSetupManager`](../../../Facades/js/exfSetupManager.js) | Captures, applies, tracks, and locally remembers table setups - see [Data_widget_setups.md](Data_widget_setups.md). |
 | [`UI5DataElementTrait`](../../../Facades/Elements/Traits/UI5DataElementTrait.php) | Adds cell context-menu actions that create or remove advanced-search conditions. |
 | [`UI5DataColumn`](../../../Facades/Elements/UI5DataColumn.php) | Adds the table-column filter reset action and metadata used by personalization. |
@@ -46,10 +47,10 @@ The current model contains these main paths:
 
 | Path | Contents |
 |---|---|
-| `/columns` | Column identity, order, visibility, initial visibility, and toggleability. |
-| `/sortables` | Attributes available to the Sorting tab. |
+| `/columns` | Column identity, order, visibility, initial visibility, toggleability, and `description` (see [Descriptions](#descriptions-in-the-dialog)). |
+| `/sortables` | Attributes available to the Sorting tab: `attribute_alias`, `caption`, and `hint`. |
 | `/sorters` | Active sort expressions and directions. |
-| `/searchables` | Attributes available to Advanced Search. |
+| `/searchables` | Attributes available to Advanced Search: `attribute_alias`, `caption`, and `hint`. |
 | `/comparators` | Canonical comparator keys plus translated names and hints. |
 | `/advanced_search` | Canonical advanced-search conditions. |
 | `/header_filters` | Serialized values of the regular Filters tab, used by saved setups. |
@@ -77,7 +78,7 @@ flowchart LR
 	 Dialog --> Filters[Filter widgets]
 	 Dialog --> Sorting[P13nSortPanel]
 	 Dialog --> Search[P13AdvancedSearchPanel]
-	 Dialog --> Columns[P13nColumnsPanel]
+	 Dialog --> Columns[P13nColumnsPanelWithDescription]
 	 Dialog --> Setups[P13nLayoutPanel / setups table]
 	 Search <--> Current
 	 Sorting <--> Current
@@ -87,6 +88,60 @@ flowchart LR
 	 Table --> Request[Data-loader request]
 	 Request --> Adapter[Server adapter]
 ```
+
+## Descriptions in the dialog
+
+Columns, sortable attributes and searchable attributes show their hints (descriptions). They help users
+to tell apart entries with the same caption - e.g. two columns showing "Created by".
+
+Core decides, which hint belongs to which entry. The facade only renders it:
+
+| Tab | Core method | Key | Model path |
+|---|---|---|---|
+| Columns | `DataConfigurator::getColumnHints()` | widget id of the column | `/columns` → `description` |
+| Sorting | `DataConfigurator::getSortableAttributeHints()` | attribute alias | `/sortables` → `hint` |
+| Advanced Search | `DataConfigurator::getFilterableAttributeHints()` | attribute alias | `/searchables` → `hint` |
+
+Column hints are keyed by the widget id of the column and not by the data column name: multiple columns
+may show the same attribute and thus have the same data column name, but different hints. All columns -
+regular and optional ones - are taken from `DataConfigurator::getColumnsIncludingOptional()`, which
+is also used for the columns model in the facade, so hints and columns always match.
+
+The Sorting and Advanced Search tabs offer the same options: one option per attribute alias including its
+aggregator (e.g. `Dok-IDs` with `:LIST` and `Dok-ID Anzahl` with `:COUNT` are separate options). If
+multiple columns show the same attribute alias, the first column wins and its caption and hint are used -
+see `DataConfigurator::removeOptionsForSameAttribute()`. While collecting the options, only identical alias
+texts are detected as duplicates. Different aliases can still point to the same attribute (e.g. a column
+over `X__LABEL` and a relation filter turned into a filter over `X__FULL_NAME`), so a second pass compares
+the aliases by what they refer to - relation path, attribute and aggregator
+(`DataConfigurator::getAttributeIdentity()`) - and removes those duplicates. The Columns tab still lists
+every column.
+
+All three take the hint from the column or filter that produced the entry and fall back to the
+metamodel hint of the attribute. They are the plain hints - the same as in the table header, but
+without the debug information (`getHint(false)`). The table header tooltips are not affected by the
+configurator.
+
+How the hints are shown:
+
+- **Columns tab:** a second visible column "Description" shows the hint. The standard
+  `sap.m.P13nColumnsPanel` has only one text column, so `exface.openui5.P13nColumnsPanelWithDescription`
+  overrides its private hook `_createTable()`, calls the original and adds a second column. The hint is
+  passed as `tooltip` of each `P13nItem` - the standard panel copies it into its internal model (and its
+  search field searches it too), so the cell of the new column is simply bound to `{tooltip}`. If UI5
+  renames the private hook or the internal table, the panel keeps working without the description column
+  and logs a warning to the browser console. NOTE: the header title is applied after `init()`, so the
+  panel updates the header in `setDescriptionColumnTitle()`.
+- **Sorting tab:** the hint is the `tooltip` of every `P13nItem`. The standard
+  `sap.m.P13nConditionPanel` shows it for each option and for the selected field, and falls back to
+  the caption if there is no hint.
+- **Advanced Search tab:** the custom `P13AdvancedSearchPanel` reproduces exactly this behavior: every
+  option has the hint as tooltip (falling back to the caption) and the closed field shows the
+  tooltip of the selected option. Both rules are implemented in `_buildItemTooltip()` and
+  `_buildFieldTooltip()` of the panel in
+  [`openui5.controls.js`](../../../Facades/js/openui5.controls.js) and covered by the Node tests in
+  `Tests/JavaScript/UI5DataConfiguratorColumnsDescription.test.mjs`. Keep both tabs in sync when
+  changing one of them.
 
 ## Setups tab
 
@@ -116,6 +171,9 @@ The Filters tab renders the configurator's regular ExFace filter widgets in a re
 `sap.ui.layout.Grid`. These are full widget controls rather than generic text fields, so selectors,
 date inputs, range filters, relation inputs, validation, and data-type-specific behavior continue
 to work as configured in the metamodel.
+
+The grid uses `sapUiSmallMarginTop` to separate the filters from the dialog's tab header,
+including when the configured table has `hide_header: true`.
 
 Visible filters are shown in the grid. Hidden filters are still constructed because they may carry
 fixed or programmatically supplied request values. Optional filters are constructed hidden and are
@@ -265,11 +323,18 @@ actual table order. This preserves the position of unchecked columns instead of 
 end. It also evaluates `hidden_if`: a currently hidden column is not toggleable, while a column
 whose condition is false remains available for personalization.
 
-On OK, `UI5DataTable::buildJsRefreshPersonalization()` applies order and effective visibility to
-either `sap.ui.table.Table` or a responsive `sap.m.Table`. Optional column controls and cells are
+When the controller initializes, `UI5DataTable::buildJsRefreshPersonalization()` adds initially
+visible optional columns before the first data load. For example, `WidgetModifyingBehavior`
+registers its `add_columns` entries as optional configurator columns, even when an entry has
+`visibility: normal`. Without this initial step, the configurator would show the column as selected,
+but the table would not display or request it until the user pressed OK.
+
+On OK, the same method applies order and effective visibility to either `sap.ui.table.Table` or a
+responsive `sap.m.Table`. Optional column controls and cells are
 created as controller-dependent objects because the configurator itself is constructed before the
 table. Columns controlled by a saved setup carry `_exfChangedBySetup`, preventing `hidden_if` from
 silently overriding the user's setup. Manual widths are tracked separately in `_exfCustomColWidth`.
+Locally saved setups are restored asynchronously and may cause a subsequent refresh.
 
 The current column list is also sent with every data request. Normal reads include visible columns
 plus technically required hidden and `hidden_if` columns; exports send only visible columns.

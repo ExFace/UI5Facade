@@ -28,6 +28,84 @@
 		}
 	});
 
+	/**
+	 * Columns panel of the table settings dialog with an additional "Description" column.
+	 *
+	 * Extends the standard `sap.m.P13nColumnsPanel` by a second visible column, that shows the
+	 * description (hint) of each table column. This helps users to distinguish columns with the same caption.
+	 *
+	 * The description is passed via the regular `tooltip` of each `sap.m.P13nItem`: the standard panel
+	 * already copies it into its internal model (and even searches it), so only a cell bound to
+	 * `{tooltip}` needs to be added to the internal table.
+	 *
+	 * NOTE: the internal table is created by the private UI5 hook `_createTable()` and stored in
+	 * `_oTable`. Both are not part of the public API of the (deprecated) panel. If UI5 changes them,
+	 * the panel keeps working without the description column and logs a warning to the console.
+	 *
+	 * @property {string} descriptionColumnTitle - header text of the description column
+	 */
+	sap.m.P13nColumnsPanel.extend("exface.openui5.P13nColumnsPanelWithDescription", {
+		renderer: sap.m.P13nColumnsPanel.getMetadata().getRenderer(),
+		metadata: {
+			library: "sap.m",
+			properties: {
+				descriptionColumnTitle: { type: "string", defaultValue: "Description" }
+			}
+		},
+
+		/**
+		 * Overrides the private hook of `sap.m.P13nColumnsPanel`, that creates the internal table, to add
+		 * the description column before the panel binds the table items.
+		 *
+		 * @private
+		 * @returns {void}
+		 */
+		_createTable: function () {
+			sap.m.P13nColumnsPanel.prototype._createTable.apply(this, arguments);
+
+			var oTable = this._oTable;
+			var oBindingInfo = oTable && typeof oTable.getBindingInfo === 'function' ? oTable.getBindingInfo("items") : null;
+			// Keep the standard panel if its internal structure is not the expected one
+			if (! oBindingInfo || ! oBindingInfo.template || oTable.getColumns().length === 0) {
+				console.warn('exface.openui5.P13nColumnsPanelWithDescription: internal table of sap.m.P13nColumnsPanel not found - column descriptions will not be shown.');
+				return;
+			}
+
+			// The title is applied after init() - so the header is updated in setDescriptionColumnTitle()
+			this._oDescriptionHeader = new sap.m.Text({text: this.getDescriptionColumnTitle()});
+			oTable.getColumns()[0].setWidth("35%");
+			oTable.addColumn(new sap.m.Column({
+				width: "65%",
+				vAlign: sap.ui.core.VerticalAlign.Middle,
+				header: this._oDescriptionHeader
+			}));
+			oBindingInfo.template.addCell(new sap.m.Text({
+				text: "{tooltip}",
+				wrapping: true,
+				maxLines: 2
+			}));
+		},
+
+		/**
+		 * Updates the header of the description column, which was created before the title was set.
+		 *
+		 * @param {string} sTitle
+		 * @returns {this}
+		 */
+		setDescriptionColumnTitle: function (sTitle) {
+			this.setProperty("descriptionColumnTitle", sTitle);
+			if (this._oDescriptionHeader) {
+				this._oDescriptionHeader.setText(this.getDescriptionColumnTitle());
+			}
+			return this;
+		}
+	});
+
+	// If UI5 renames the private hook, it will never be called - warn about it right away
+	if (typeof sap.m.P13nColumnsPanel.prototype._createTable !== 'function') {
+		console.warn('exface.openui5.P13nColumnsPanelWithDescription: sap.m.P13nColumnsPanel._createTable() not found - column descriptions will not be shown.');
+	}
+
 	sap.m.P13nPanel.extend("exface.openui5.P13AdvancedSearchPanel", {
 		metadata: {
 			library: "sap.m",
@@ -67,6 +145,36 @@
 			this._ensureGroupRows();
 		},
 
+		/**
+		 * Tooltip of an option of the field selector: its hint or - if there is none - its caption.
+		 *
+		 * This is the behavior of the field selector in the sorting tab (`sap.m.P13nConditionPanel`), which
+		 * this panel reproduces. Used as formatter of the option tooltip binding, so it does not use `this`.
+		 *
+		 * @param {string|null} sHint
+		 * @param {string} sCaption
+		 * @returns {string}
+		 */
+		_buildItemTooltip: function (sHint, sCaption) {
+			return sHint || sCaption;
+		},
+
+		/**
+		 * Tooltip of the closed field selector: the tooltip of the selected option.
+		 *
+		 * Used as formatter of the tooltip binding of the selector, so it does not use `this`.
+		 *
+		 * @param {string} sExpression alias of the selected field
+		 * @param {object[]} aSearchables the `searchables` of the configurator model
+		 * @returns {string|null} NULL if the selected field is not among the searchables
+		 */
+		_buildFieldTooltip: function (sExpression, aSearchables) {
+			var oField = (aSearchables || []).find(function (oItem) {
+				return oItem.attribute_alias === sExpression;
+			});
+			return oField ? (oField.hint || oField.caption) : null;
+		},
+
 		_createContent: function () {
 			var oPanel = this;
 			var sModel = this.getModelName();
@@ -99,14 +207,30 @@
 								}).addStyleClass("sapUiTinyMarginEnd sapUiTinyMarginBottom exf-p13n-advanced-search-operator"),
 								new sap.m.Select({
 									width: "16rem",
+									forceSelection: false,
 									enabled: "{= !${" + sPrefix + "linked_to_header} }",
 									selectedKey: "{" + sPrefix + "expression}",
+									// Same as the sorting tab (sap.m.P13nConditionPanel): show the hint of the selected field
+									tooltip: {
+										parts: [
+											{path: sPrefix + "expression"},
+											{path: sPrefix + "/searchables"}
+										],
+										formatter: oPanel._buildFieldTooltip
+									},
 									items: {
 										path: sPrefix + "/searchables",
 										templateShareable: false,
 										template: new sap.ui.core.Item({
 											key: "{" + sPrefix + "attribute_alias}",
-											text: "{" + sPrefix + "caption}"
+											text: "{" + sPrefix + "caption}",
+											tooltip: {
+												parts: [
+													{path: sPrefix + "hint"},
+													{path: sPrefix + "caption"}
+												],
+												formatter: oPanel._buildItemTooltip
+											}
 										})
 									},
 									change: fnNotify
